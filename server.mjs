@@ -1,0 +1,127 @@
+import http from 'node:http';
+import { createRadar } from './radar.mjs';
+import { research, screen, universe } from './research.mjs';
+import {following} from './calendar.mjs';
+import {createMonitor} from './monitor.mjs';
+import {makePush,encryptedStore} from './feishu.mjs';
+import {readFile,writeFile,rename} from 'node:fs/promises';
+import {clock,refresh,daily,pathTo} from './market.mjs';
+import {analyse,report} from './model.mjs';
+
+const raw=async file=>readFile(pathTo(file),'utf8');
+let data=report(JSON.parse(await raw('data/market.json'))), running, lastCheck=0;
+const cache=new Map();
+function publicData(d){
+  const {history,analysis,picks,stocks,...rest}=d;
+  const selected=obj=>Object.fromEntries(picks.map(id=>[id,obj[id]]));
+  return {...rest,targetDate:following(d.date).toISOString().slice(0,10),picks,history:selected(history),analysis:selected(analysis),stocks,verified:Object.keys(history).length,qualified:Object.values(analysis).filter(x=>x?.eligible).length};
+}
+async function document(){
+  const [html,css,js]=await Promise.all(['index.html','style.css','app.js'].map(f=>raw('public/'+f)));
+  return html.replace('/*CSS*/',()=>css).replace('/*DATA*/',()=>JSON.stringify(publicData(data)).replaceAll('<','\\u003c')).replace('/*JS*/',()=>js);
+}
+async function publish(){
+  await writeFile(pathTo('data/index.tmp'),await document());
+  await rename(pathTo('data/index.tmp'),pathTo('index.html'));
+}
+async function check(){
+  if(running)return running;
+  if(Date.now()-lastCheck<30000)return;
+  running=refresh().then(async snapshot=>{
+    if(snapshot.date!==data.date){data=report(snapshot);cache.clear();await publish()}
+    lastCheck=Date.now();
+  }).finally(()=>{running=null});return running;
+}
+await publish();
+if(!process.argv.includes('--build')){
+  const preview = process.argv.includes('--preview');
+  const push = preview ? async () => false : await makePush();
+  const radar = await createRadar({
+    storage:preview ? {load:async()=>null,save:async()=>{}} : encryptedStore(pathTo('data/radar.local')),
+    market:()=>data
+  }).catch(()=>null);
+  const reports = new Map();
+  const monitor=await createMonitor({
+    storage:preview ? {load:async()=>null,save:async()=>{}} : encryptedStore(pathTo('data/positions.local')),
+    marketDate:()=>data.date,
+    notify:text=>push(data,'holdings',{text}),bound:()=>push(data,'bound'),stocks:()=>data.stocks
+  }).catch(()=>null);
+  const deliver=()=>push(data).catch(()=>console.warn('飞书推送状态保存失败，请打开推送设置核对。'));
+  const port=Number(process.env.PORT||5188);
+  const server=http.createServer(async(req,res)=>{
+    res.setHeader('X-Frame-Options','DENY');
+    res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');
+    res.setHeader('Content-Type','application/json; charset=UTF-8');
+    const send=(body,status=200)=>{res.statusCode=status;res.end(JSON.stringify(body))};
+    try{
+      if(!['localhost:'+port,'127.0.0.1:'+port].includes(req.headers.host))return send({},403);
+      // Page bookmarks can carry query parameters; keep API matching strict.
+      const pagePath=req.url.split('?',1)[0];
+      if(req.method==='GET'&&['/','/index.html'].includes(pagePath)){
+        res.setHeader('Content-Type','text/html; charset=UTF-8');res.end(await document());return;
+      }
+      if(['/api/feishu','/api/positions','/api/research','/api/screen','/api/radar'].includes(req.url)){
+        if(req.method!=='POST'||req.headers['x-local']!=='1'||req.headers.origin!=='http://'+req.headers.host||req.headers['content-type']!=='application/json')return send({},403);
+        let body='';req.setEncoding('utf8');
+        for await(const chunk of req){body+=chunk;if(body.length>2048)return send({},413)}
+        let input;try{input=JSON.parse(body)}catch{return send({},400)}
+        if(req.url==='/api/radar'){
+          if(!radar)return send({problem:'本机监控存储不可用'},503);
+          try{return send(await radar.request(input))}catch{return send({problem:'请检查设置，最多可监控 30 只股票。'},400)}
+        }
+        if(req.url==='/api/screen'){
+          const snapshot = data;
+          const result = screen(snapshot,await universe(snapshot),input);
+          return send(result);
+        }
+        if(req.url==='/api/research'){
+          const id = input?.id;
+          if(!data.stocks.some(s=>s.id===id))return send({},404);
+          const cached=reports.get(id);
+          if(cached?.date===data.date && cached.expires>Date.now())return send(await cached.value);
+          if(reports.size>=80)reports.delete(reports.keys().next().value);
+          const value=research(data,id);
+          reports.set(id,{date:data.date,expires:Date.now()+60000,value});
+          try{return send(await value)}catch(err){reports.delete(id);throw err}
+        }
+        if(req.url==='/api/positions'){
+          if(!monitor)return send({problem:'持仓解密失败，请使用原 Windows 账户启动看板。'},503);
+          if(!['status','add','edit','remove','trade','correct','void'].includes(input?.op))return send({},400);
+          try{return send(await monitor.request(input))}catch{return send({problem:'持仓未保存，请检查本机加密存储。'},503)}
+        }
+        if(!['status','enable','retry','disable'].includes(input?.op))return send({},400);
+        try{return send(await push(data,input.op,input))}catch{return send({problem:'无法保存本机加密配置，请检查系统权限及推送记录。'},503)}
+      }
+      if(req.url==='/api/status')return send({date:data.date,research:true});
+      if(req.url==='/api/update'&&req.method==='POST'&&req.headers['x-local']==='1'){
+        await check();await deliver();return send({date:data.date});
+      }
+      if(req.url.startsWith('/api/stock/')){
+        const id=req.url.slice(11),s=data.stocks.find(s=>s.id===id);
+        if(!s)return send({},404);
+        const date=data.date;
+        if(!cache.has(id)){
+          const bars=data.history[id]||await daily(id,date);
+          if(data.date!==date||Math.abs(bars.at(-1)[2]-s.close)>.006)throw Error('收盘数据不一致');
+          cache.set(id,{bars,date,analysis:analyse(bars)});
+        }
+        return send(cache.get(id));
+      }
+      send({},404);
+    }catch(e){console.error(e.message);send({error:'数据暂不可用'},503)}
+  });
+  server.listen(port,'127.0.0.1',()=>console.log(`http://127.0.0.1:${port}`));
+  async function tick(initial=false){
+    const now=clock(),day=now.slice(0,10),time=now.slice(11,16);
+    if(day>data.date && (initial || (time>='15:10' && ![0,6].includes(new Date(day).getUTCDay()))))await check().catch(err=>console.warn(err.message));
+    if(day===data.date && time>='15:10')await deliver();
+  }
+  if(radar){void radar.tick();setInterval(radar.tick,30000)}
+  if(!preview && monitor){void monitor.tick();setInterval(monitor.tick,15000)}
+  if(!preview){
+    tick(true);
+    setInterval(tick,5*60000);
+  }
+}
+
+

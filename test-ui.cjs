@@ -1,0 +1,41 @@
+const {chromium}=require('playwright');
+const assert=require('node:assert/strict');
+(async()=>{
+ const b=await chromium.launch({channel:'msedge',headless:true});
+ try{
+  const p=await b.newPage({viewport:{width:1440,height:980}});
+  const problems=[];p.on('pageerror',e=>{console.log(e);problems.push(e.toString())});
+  await p.goto('http://127.0.0.1:5188/');
+  await p.screenshot({path:'data/desktop.png',fullPage:true});
+  p.setDefaultTimeout(3000);
+  assert.equal(await p.locator('.card-hit').count(),3);
+  await p.locator('.card-hit').nth(1).click();
+  assert.equal(await p.locator('.pick.selected h2').innerText(),await p.locator('.chartbox h2').innerText());
+  await p.locator('[data-action="period"]').last().click();await p.locator('.plot svg').waitFor();
+  await p.locator('.expand').click();await p.locator('dialog .plot svg').waitFor();await p.keyboard.press('Escape');
+  await p.locator('[data-action="score"]').click();assert.equal(await p.locator('.factor').count(),5);await p.keyboard.press('Escape');
+  await p.locator('.recap').click();await p.locator('tbody tr').first().waitFor();
+  await p.locator('nav a').nth(1).click();await p.locator('.primary').click();await p.fill('#query','600519');await p.locator('.result .star').click();await p.locator('.stocklink').waitFor();
+  await p.locator('nav a').first().click();await p.locator('.pick.selected').waitFor();
+  await p.reload(); await p.locator('.pick.selected').waitFor();
+  for(let w of [1280,1080,960,780,600,390,360]){
+   await p.setViewportSize({width:w,height:830});
+   if(w===390||w===1080)await p.screenshot({path:`data/screen${w}.png`,fullPage:true});
+   assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth),w);
+  }
+  await p.goto(require('node:url').pathToFileURL(require('node:path').resolve('index.html')).href);
+  assert.equal(await p.locator('.card-hit').count(),3);
+  const day=require('./data/market.json').date;
+  await p.clock.install({time:new Date(day+'T22:00:00+08:00')});
+  await p.reload();
+  assert.equal(await p.locator('.warning').count(),0);
+  await p.clock.fastForward(8*86400000);
+  await p.locator('.warning').waitFor();
+  assert.equal(await p.locator('h1').innerText(),'历史精选');
+  assert.equal(problems.length,0);
+  console.log('PASS: charts, detail, simulation, watchlist, search, seven layout widths, offline snapshot and expiry.');
+ }finally{await b.close()}
+})().catch(e=>{console.error(e);process.exitCode=1});
+
+
+

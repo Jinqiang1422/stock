@@ -1,0 +1,19 @@
+#!/bin/sh
+# Read literal file entries from the same default-deny list used by Git.
+# Git quotes unusual characters such as newlines, so they cannot split paths.
+set -eu
+test -s .gitignore || { echo 'Missing .gitignore. Stopping.' >&2; exit 1; }
+files=$(git -c core.quotePath=false "$@")
+test -n "$files" || exit 0
+printf '%s\n' "$files" | awk '
+  FILENAME == ".gitignore" {
+    sub(/\r$/, "")
+    if (/^!\// && !/\/$/) allowed[substr($0,3)] = 1
+    next
+  }
+  !($0 in allowed) {
+    print "Blocked file outside the software list: " $0
+    denied = 1
+  }
+  END { exit denied ? 1 : 0 }
+' .gitignore - >&2

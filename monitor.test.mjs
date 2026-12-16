@@ -1,0 +1,46 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {evaluate,levels,position,createMonitor,parseQuotes,inSession} from './monitor.mjs';
+import {runWatch} from './cloud-watch.mjs';
+import {makePush} from './feishu.mjs';
+const day='2026-12-15',time=day+'T10:00:00',s={id:'sh600000',name:'示例'},p={...s,cost:10,bought:day};
+const quote=(price,time0=time)=>({price,time:time0,name:s.name});
+const memory=(value=null)=>({load:async()=>structuredClone(value),save:async next=>{value=structuredClone(next)}});
+test('监控范围、时间边界、非交易日',()=>{
+ for(const t of ['09:30:00','11:30:05','13:00:00','14:59:59','15:00:03'])assert.ok(inSession(day+'T'+t));
+ for(const t of ['09:29:59','11:31:00','12:59:59','15:01:00'])assert.ok(!inSession(day+'T'+t));
+ for(const d of ['2026-12-19','2026-10-01'])assert.ok(!inSession(d+'T10:00:00'));
+ assert.throws(()=>position({...p,cost:0},day));assert.throws(()=>position({...p,bought:'2026-12-16'},day));
+});
+test('恰好达到及跳空越过阈值均触发，分位价格向外取整，不凭近似百分比误报',()=>{
+ for(const [price,side] of [[10.99,''],[9.51,''],[11,'profit'],[9.5,'loss'],[12,'profit'],[8,'loss']])assert.equal(evaluate(p,quote(price),time).side,side);
+ assert.deepEqual(levels(10.001),{upper:11.01,lower:9.5});assert.deepEqual(levels(34.64),{upper:38.11,lower:32.9});
+ assert.equal(evaluate({...p,cost:10.001},quote(11),time).side,'');
+});
+test('批量报价解析过滤停牌无成交、旧价及无效价格',()=>{
+ const raw=(price,vol)=>'v_sh600000="'+['1','示例','600000',price,0,0,vol,...Array(23).fill(0),'20261215100000'].join('~')+'";';
+ assert.deepEqual(parseQuotes(raw(11,20)).get(s.id),quote(11));
+ assert.equal(parseQuotes(raw(0,20)+raw(11,0)).size,0);
+ for(const at of ['2026-12-14T10:00:00',day+'T09:58:29',day+'T10:00:06'])assert.equal(evaluate(p,quote(11,at),time),null);
+});
+test('真实推送接口用模拟替身验证：买入当日 T+1、重复轮询、重启、相反方向、次日、卖出',async()=>{
+ let price=11,stamp=time;const messages=[],storage=memory([p]);
+ const push=await makePush(memory({hook:'mock'}),async(c,text)=>{messages.push(text);return ''});
+ const open=()=>createMonitor({storage,stocks:()=>[s],bound:()=>push({},'bound'),notify:text=>push({},'holdings',{text}),now:()=>stamp,getQuotes:async()=>new Map([[p.id,quote(price,stamp)]])});
+ let m=await open();await Promise.all([m.tick(),m.tick()]);m=await open();await m.tick();assert.equal(messages.length,1);assert.match(messages[0],/止盈卖出提醒/);assert.match(messages[0],/T\+1/);
+ price=9.5;await m.tick();assert.equal(messages.length,2);assert.match(messages[1],/止损卖出提醒/);
+ stamp='2026-12-16T10:00:00';await m.tick();assert.equal(messages.length,3);assert.doesNotMatch(messages[2],/今日新买入/);
+ await m.request({op:'remove',id:s.id});price=11;await m.tick();assert.equal(messages.length,3);
+});
+test('飞书失败重试限频、超时不重复投递，未绑定不发送',async()=>{
+ let stamp=time,n=0,enabled=false;
+ const m=await createMonitor({storage:memory([p]),stocks:()=>[s],bound:async()=>enabled,notify:async()=>{if(++n===1)return 'error';throw Error()},now:()=>stamp,getQuotes:async()=>new Map([[p.id,quote(11,stamp)]])});
+ await m.tick();assert.equal(n,0);enabled=true;await m.tick();await m.tick();assert.equal(n,1);
+ stamp=day+'T10:01:00';await m.tick();assert.equal(n,2);stamp=day+'T10:05:00';await m.tick();assert.equal(n,2);
+});
+test('云端模拟多次冷启动共享去重，盘中每分钟四次采样',async()=>{
+ const seen=new Set(),messages=[];let count=0;
+ const conf={env:{FEISHU_WEBHOOK:'https://open.feishu.cn/open-apis/bot/v2/hook/00000000-0000-0000-0000-000000000000',STOCK_POSITIONS:JSON.stringify([p])},now:()=>time,wait:async()=>{},store:{reserve:async k=>{if(seen.has(k))return false;seen.add(k);return true}},fetchPrices:async()=>{count++;return new Map([[p.id,quote(11)]])},send:async(c,t)=>{messages.push(t);return ''}};
+ const e={triggerName:'stock-watch',payload:'positions',triggerTime:day+'T02:00:00Z'};
+ await runWatch(e,conf);await runWatch(e,conf);assert.equal(count,8);assert.equal(messages.length,1);
+});

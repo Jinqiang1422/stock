@@ -1,0 +1,191 @@
+import {tradingDay} from './calendar.mjs';
+import {clock} from './market.mjs';
+import {trade,replay,valuePortfolio} from './ledger.mjs';
+
+export function inSession(now){
+  const t=now.slice(11,16);
+  return tradingDay(now.slice(0,10))&&((t>='09:30'&&t<='11:30')||(t>='13:00'&&t<='15:00'));
+}
+export function position({id,cost,bought},today){
+  if(typeof id!=='string'||!/^(sh6|sz[03]|bj[498])\d{5}$/.test(id))throw Error('请选择沪深京 A 股');
+  if(!['number','string'].includes(typeof cost)||!/^\d{1,6}(\.\d{1,4})?$/.test(String(cost))||+cost<0.01)throw Error('成本价须为正数，最多四位小数');
+  if(typeof bought!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(bought)||bought<'1990-12-19'||bought>today||!tradingDay(bought))throw Error('请填写已发生的买入交易日');
+  return {id,cost:+cost,bought};
+}
+// Cost is entered in 1/10000 yuan. Round up for take-profit, down for stop-loss, to the first tradable cent.
+export function levels(cost){
+  const units=Math.round(cost*10000);
+  return {upper:Math.ceil(units*110/10000)/100,lower:Math.floor(units*95/10000)/100};
+}
+export function parseQuotes(body){
+  const result=new Map();
+  for(const m of body.matchAll(/v_((?:sh|sz|bj)\d{6})="([^"\r\n]+)"/g)){
+    const v=m[2].split('~'),raw=v[30],price=Number(v[3]);
+    if(v[2]!==m[1].slice(2)||!(Number(v[6])>0)||!/^\d{14}$/.test(raw)||!Number.isFinite(price)||price<=0||Math.abs(price*100-Math.round(price*100))>1e-6)continue;
+    const time=raw.replace(/(....)(..)(..)(..)(..)(..)/,'$1-$2-$3T$4:$5:$6');
+    result.set(m[1],{time,price,...(+v[4]>0?{previous:+v[4]}:{}),name:v[1].replace(/[<>\r\n]/g,'').slice(0,20)});
+  }
+  return result;
+}
+export async function quotes(ids){
+  if(!ids.length||ids.some(id=>!/^(sh|sz|bj)\d{6}$/.test(id)))throw Error('股票代码无效');
+  const resp=await fetch('https://qt.gtimg.cn/q='+ids.join(','),{signal:AbortSignal.timeout(7000),redirect:'error',cache:'no-store'});
+  if(!resp.ok)throw Error('行情源暂不可用');
+  return parseQuotes(new TextDecoder('gb18030').decode(await resp.arrayBuffer()));
+}
+export function evaluate(p,q,now){
+  if(!q||!inSession(now)||!inSession(q.time)||!Number.isFinite(q.price)||q.price<=0||q.time.slice(0,10)!==now.slice(0,10)||p.bought>now.slice(0,10))return null;
+  const age=Date.parse(now.slice(0,19)+'Z')-Date.parse(q.time+'Z');
+  if(!Number.isFinite(age)||age< -5000||age>90000)return null;
+  const {upper,lower}=levels(p.cost);
+  const side=q.price>=upper?'profit':q.price<=lower?'loss':'';
+  return {...q,side,pct:(q.price/p.cost-1)*100,id:p.id,boughtToday:p.bought===now.slice(0,10)};
+}
+export function alertText(events){
+  return ['知势｜持仓卖出提醒',...events.map(x=>{
+    const kind=x.side==='profit'?'止盈卖出提醒（达到 +10%）':'止损卖出提醒（达到 −5%）';
+    const restriction=x.boughtToday?'今日新买入部分受 T+1 限制，当日不可卖出。':'请核对可卖数量和实时价格。';
+    return `\n${kind}\n${x.name}（${x.id.slice(2)}） · 报价 ${x.price.toFixed(2)} 元\n相对成本 ${x.pct>=0?'+':''}${x.pct.toFixed(2)}% · ${x.time.replace('T',' ')}\n${restriction}`;
+  }),'\n按你设置的阈值提醒，未自动下单。行情可能延迟，盈亏未另扣交易费用。'].join('\n');
+}
+
+export async function createMonitor({storage,notify,bound,stocks,marketDate=()=>'',getQuotes=quotes,now=clock}){
+  const saved=await storage.load()??[];
+  // Legacy rows have no share counts. Leave them intact until explicitly completed.
+  let list=Array.isArray(saved)?saved:saved.rows;
+  let trades=saved.trades??[],revision=saved.revision??0,book=replay(trades);
+  let observed=new Map(),lastCheck='',warning='',queue=Promise.resolve(),busy=false;
+  let referenceKey='',retryAt=0;
+  // At lunch or after close, value today's trades without treating a session-end
+  // quote as a live alert. Check once per break unless quotes are missing.
+  function breakEnd(stamp){
+    const day=stamp.slice(0,10),time=stamp.slice(11,16);
+    if(!marketDate()||!tradingDay(day)||marketDate()>=day)return '';
+    if(time>='11:31'&&time<'13:00')return day+'T11:30:00';
+    return time>='15:01'?day+'T15:00:00':'';
+  }
+  function reference(q,end,stamp){
+    // The provider can refresh its timestamp during the lunch break or after
+    // close. Such marks are display-only, never passed to the alert rule.
+    if(!end||!q||!Number.isFinite(q.price)||q.price<=0||q.time.slice(0,10)!==end.slice(0,10))return null;
+    const seconds=(Date.parse(q.time+'Z')-Date.parse(end+'Z'))/1000;
+    return seconds>=-90&&q.time<=stamp.slice(0,19)?{price:q.price,date:end.slice(0,10),time:q.time.slice(11)}:null;
+  }
+  const save=async (next,entries=trades,calculated=book,changed=false)=>{
+    const version=revision+Number(changed);
+    await storage.save({rows:next,trades:entries,revision:version});
+    list=next;trades=entries;book=calculated;revision=version;
+  };
+  const serial=fn=>{const job=queue.then(fn);queue=job.catch(()=>{});return job};
+  async function status(){
+    const enabled=await bound(),stamp=now();
+    const rows=list.map(p=>{
+      const q=evaluate(p,observed.get(p.id),stamp);
+      return {...p,...levels(p.cost),quote:q,reference:reference(observed.get(p.id),breakEnd(stamp),stamp)};
+    });
+    return {active:inSession(stamp),bound:enabled,lastCheck,warning,revision,
+      ...valuePortfolio(rows,book,stocks(),marketDate(),stamp.slice(0,10))};
+  }
+  async function poll(){
+    if(!list.length)return;
+    const start=now(),end=breakEnd(start);
+    if(end){
+      const ids=list.map(p=>p.id),key=end+ids.join(',');
+      if(key===referenceKey&&Date.parse(start)<retryAt)return;
+      referenceKey=key;retryAt=Date.parse(start)+300000;
+      const marks=await getQuotes(ids).catch(()=>new Map());
+      const stamp=now();
+      if(breakEnd(stamp)!==end)return;
+      for(const id of ids)if(reference(marks.get(id),end,stamp))observed.set(id,marks.get(id));
+      if(ids.every(id=>reference(observed.get(id),end,stamp)))retryAt=Infinity;
+      return;
+    }
+    if(!inSession(start))return;
+    let results;
+    try{results=await getQuotes(list.map(p=>p.id))}catch{results=new Map()}
+    const stamp=now(),day=stamp.slice(0,10);
+    if(!inSession(stamp))return;
+    lastCheck=stamp.slice(0,19);observed=results;
+    const events=[];let invalid=0;
+    for(const p of list){
+      const q=evaluate(p,results.get(p.id),stamp);
+      if(!q){invalid++;continue}
+      const mark=p[q.side];
+      if(!q.side)continue;
+      if(mark?.date===day && !(mark.state==='failed'&&Date.parse(stamp)-Date.parse(mark.at)>=60000))continue;
+      events.push(q);
+    }
+    warning=invalid?`${invalid} 只股票暂无有效盘中报价，已跳过本轮判断。`:'';
+    if(!events.length||!await bound())return;
+    const record=state=>save(list.map(p=>{
+      const hit=events.find(e=>e.id===p.id);
+      if(!hit)return p;
+      return {...p,[hit.side]:{state,date:day,at:stamp,price:hit.price,quoteTime:hit.time}};
+    }));
+    await record('unknown'); // persist before contacting Feishu; don't flood the group after a timeout/restart
+    let error;
+    try{error=await notify(alertText(events))}catch{return}
+    await record(error?'failed':'sent');
+  }
+  function tick(){
+    if(busy||!list.length||(!inSession(now())&&!breakEnd(now())))return Promise.resolve();
+    busy=true;
+    return serial(poll).catch(()=>{warning='本轮监控失败，请检查本机存储与飞书连接。'}).finally(()=>{busy=false});
+  }
+  async function request(input){
+    if(input.op==='status')return status();
+    const response=await serial(async()=>{
+      const existing=list.find(p=>p.id===input.id);
+      if(input.revision!==revision && (input.revision!==undefined||['trade','correct','void'].includes(input.op)))
+        return {problem:'交易记录已更新，请关闭窗口刷新后再试。'};
+      if(['trade','correct','void'].includes(input.op)){
+        const original=trades.find(t=>t.key===input.key);
+        if(input.op!=='trade'&&(!original||original.id!==input.id))return {problem:'找不到这笔交易'};
+        const stock=stocks().find(s=>s.id===input.id)??existing??original;
+        if(!stock||stock.id!==input.id)return {problem:'请从当前股票列表中选择'};
+        const legacy=existing&&!book.accounts.has(input.id);
+        let entries,calculated;
+        try{
+          if(input.op==='void')entries=trades.filter(t=>t!==original);
+          else{
+            if(input.op==='trade'){
+              if(legacy&&input.side!=='opening')return {problem:'请先补录原持仓股数'};
+              if(!legacy&&input.side==='opening')return {problem:'仅原持仓可补录期初股数'};
+            }else if(input.side!==original.side)return {problem:'更正时请保留原交易方向'};
+            const item=trade(input,stock,now().slice(0,10),input.op==='correct'?original:null);
+            entries=input.op==='trade'?[...trades,item]:trades.map(t=>t===original?item:t);
+          }
+          calculated=replay(entries);
+        }catch(e){return {problem:e.message}}
+        const a=calculated.accounts.get(input.id);
+        const next=list.filter(p=>p!==existing);
+        if(a?.qty){
+          if(next.length>=30)return {problem:'最多可监控 30 只股票'};
+          const row={id:a.id,name:stock.name,cost:a.cost,bought:a.bought};
+          if(existing)next.splice(list.indexOf(existing),0,{...existing,...row});
+          else next.push(row);
+        }
+        await save(next,entries,calculated,true);
+        if(!a?.qty){observed.delete(input.id);referenceKey=''}
+      }else if(book.accounts.has(input.id)){
+        return {problem:'请通过交易明细更正记录或登记卖出'};
+      }else if(input.op==='remove'){
+        if(!existing)return {problem:'该持仓已移除'};
+        await save(list.filter(p=>p!==existing),trades,book,true);observed.delete(input.id);
+      }else if(input.op==='add'||input.op==='edit'){
+        let p;try{p=position(input,now().slice(0,10))}catch(e){return {problem:e.message}}
+        const s=stocks().find(s=>s.id===p.id);
+        if(!s)return {problem:'请从当前股票列表中选择'};
+        if(input.op==='add'&&existing)return {problem:'已有该股票，请修改现有持仓成本'};
+        if(input.op==='edit'&&!existing)return {problem:'找不到这笔持仓'};
+        if(!existing&&list.length>=30)return {problem:'最多可监控 30 只股票'};
+        if(existing?.cost===p.cost&&existing.bought===p.bought)return status();
+        await save([...list.filter(x=>x!==existing),{...p,name:s.name}],trades,book,true);observed.delete(p.id);
+      }else return {problem:'不支持的操作'};
+      warning='';return status();
+    });
+    if(!response.problem&&input.op!=='remove')void tick();
+    return response;
+  }
+  return {request,tick};
+}
