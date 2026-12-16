@@ -2,7 +2,7 @@ import { readFile, writeFile, rename, unlink } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { clock, daily, json, pathTo } from './market.mjs';
-import { analyse } from './model.mjs';
+import { adjusted, analyse } from './model.mjs';
 
 export async function saveJson(file, data) {
   const temp = `${file}.${randomUUID()}.tmp`;
@@ -43,10 +43,11 @@ export function periods(date) {
   return [year, year-1, year-2].flatMap(y => ['12-31','09-30','06-30','03-31'].map(md => `${y}-${md}`))
     .filter(end => end < date);
 }
-async function table(reportName, columns, filter) {
+export async function table(reportName, columns, filter) {
   async function page(number) {
-    const params = new URLSearchParams({reportName, columns, filter, sortColumns:'SECURITY_CODE', sortTypes:'1', pageSize:'500', pageNumber:String(number)});
-    const { result } = await json('https://datacenter-web.eastmoney.com/api/data/v1/get?' + params);
+    const params = new URLSearchParams({reportName, columns, filter, sortColumns:'SECURITY_CODE', sortTypes:'1', pageSize:'6000', pageNumber:String(number)});
+    const { result, success } = await json('https://datacenter-web.eastmoney.com/api/data/v1/get?' + params);
+    if (success===false) throw Error('公开财务数据暂不可用');
     if (number === 1 && reportName === 'RPT_LICO_FN_CPD' && !result?.data?.length) return {pages:0,count:0,data:[]};
     if (!result?.data?.length || !(result.pages >= 1 && result.pages <= 40)) throw Error('数据尚未发布或暂不可用');
     return result;
@@ -69,7 +70,7 @@ export function financial(row) {
     cashPerShare:numeric(row.MGJYXJJE), roe:numeric(row.WEIGHTAVG_ROE)
   };
 }
-const fields = 'SECURITY_CODE,REPORTDATE,NOTICE_DATE,TOTAL_OPERATE_INCOME,PARENT_NETPROFIT,YSTZ,SJLTZ,XSMLL,MGJYXJJE,WEIGHTAVG_ROE';
+export const fields = 'SECURITY_CODE,REPORTDATE,NOTICE_DATE,TOTAL_OPERATE_INCOME,PARENT_NETPROFIT,YSTZ,SJLTZ,XSMLL,MGJYXJJE,WEIGHTAVG_ROE';
 async function reports(market) {
   for (const period of periods(market.date).slice(0,4)) {
     const rows = await table('RPT_LICO_FN_CPD', fields, `(REPORTDATE='${period}')(SECURITY_TYPE_CODE="058001001")`);
@@ -160,10 +161,10 @@ export function technical(bars) {
     if (trade.next > 0) wins++;
   }
   return {ma5,ma20,volRatio,change5:change(5),change20:change(20),change60:change(60),
-    simulation:{count,wins,net:100*(equity-1),drawdown,start:bars[Math.max(20,bars.length-242)][0],end:bars.at(-1)[0]}};
+    simulation:{count,wins,hits:stats.hits,stops:stats.stops,net:100*(equity-1),drawdown,start:bars[Math.max(20,bars.length-242)][0],end:bars.at(-1)[0]}};
 }
 export async function barsFor(stock, market) {
-  const bars = market.history[stock.id] || await daily(stock.id,market.date);
+  const bars = market.history[stock.id] ? adjusted(market.history[stock.id]) : await daily(stock.id,market.date);
   if (bars.at(-1)?.[0] !== market.date || Math.abs(bars.at(-1)[2]-stock.close) > .006) throw Error('日线收盘价不一致');
   return bars;
 }

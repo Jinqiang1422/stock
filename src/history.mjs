@@ -1,0 +1,61 @@
+import { mkdir, readFile, rename, writeFile, rm } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { gzipSync, gunzipSync } from 'node:zlib';
+import { pathTo, json } from './market.mjs';
+import {table, fields, financial} from './research.mjs';
+
+const root = pathTo('data/replay');
+export async function cached(key, load) {
+  const file = `${root}/${key}.gz`;
+  try { return JSON.parse(gunzipSync(await readFile(file))); }
+  catch (error) { if (error.code !== 'ENOENT') throw error; }
+  const result = await load();
+  await mkdir(root, {recursive:true});
+  const temp = `${file}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(temp, gzipSync(JSON.stringify(result), {level:2}));
+    await rename(temp, file);
+  } finally { await rm(temp, {force:true}); }
+  return result;
+}
+
+export async function sessions(end, count, persist=true, full=false) {
+  const load = async () => {
+    const rows=await json('https://money.finance.sina.com.cn/quotes_service/api/json_v2.php/CN_MarketData.getKLineData?symbol=sh000300&scale=240&ma=no&datalen=640');
+    const available=rows.filter(row=>row.day<=end).map(row=>({date:row.day,close:Number(row.close)}));
+    if (available.at(-1)?.date!==end || available.some((d,i)=>!(d.close>0) || (i && available[i-1].date>=d.date))) throw Error('沪深300交易日或基准不足');
+    return available;
+  };
+  const result=persist ? await cached('benchmark-'+end,load) : await load();
+  if (result.length<count) throw Error('沪深300历史交易日不足');
+  return full ? result : result.slice(-count);
+}
+
+export async function download(items, fetchItem, concurrency=3) {
+  let cursor=0;
+  const failures=[];
+  async function worker() {
+    while (cursor<items.length) {
+      const item = items[cursor++];
+      try { await fetchItem(item); }
+      catch (error) { failures.push(`${item.id||item} ${error.message}`); }
+    }
+  }
+  await Promise.all(Array.from({length:concurrency}, worker));
+  if (failures.length) throw Error(`缺失 ${failures.length} 项数据：${failures.slice(0,6).join('，')}`);
+}
+
+export function valuations(date,persist=true) {
+  const load=async () => {
+    const columns = 'SECURITY_CODE,SECURITY_NAME_ABBR,TRADE_DATE,BOARD_NAME,FREE_SHARES_A,PE_TTM,CLOSE_PRICE,CHANGE_RATE,PB_MRQ,TRADE_MARKET';
+    const all = await table('RPT_VALUEANALYSIS_DET',columns,`(TRADE_DATE='${date}')`);
+    if (all.length<4000 || all.some(row=>!row.TRADE_DATE.startsWith(date))) throw Error('历史估值日期或覆盖不足');
+    return all;
+  };
+  return persist ? cached(`values-${date}`,load) : load();
+}
+
+export const accounts = async period => {
+  const rows = await table('RPT_LICO_FN_CPD',fields,`(REPORTDATE='${period}')(SECURITY_TYPE_CODE="058001001")`);
+  return rows.map(row=>[row.SECURITY_CODE,financial(row)]);
+};

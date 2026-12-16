@@ -6,19 +6,22 @@ import {createMonitor} from './src/monitor.mjs';
 import {makePush,encryptedStore} from './src/feishu.mjs';
 import {readFile,writeFile,rename} from 'node:fs/promises';
 import {clock,refresh,daily,pathTo} from './src/market.mjs';
-import {analyse,report} from './src/model.mjs';
+import {adjusted,analyse,report} from './src/model.mjs';
 
 const raw=async file=>readFile(pathTo(file),'utf8');
 let data=report(JSON.parse(await raw('data/market.json'))), running, lastCheck=0;
 const cache=new Map();
 function publicData(d){
-  const {history,analysis,picks,stocks,...rest}=d;
+  const {history,analysis,picks,stocks,plan,...rest}=d;
   const selected=obj=>Object.fromEntries(picks.map(id=>[id,obj[id]]));
-  return {...rest,targetDate:following(d.date).toISOString().slice(0,10),picks,history:selected(history),analysis:selected(analysis),stocks,verified:Object.keys(history).length,qualified:Object.values(analysis).filter(x=>x?.eligible).length};
+  return {...rest,targetDate:following(d.date).toISOString().slice(0,10),picks,history:Object.fromEntries(picks.map(id=>[id,adjusted(history[id])])),analysis:selected(analysis),stocks,verified:Object.keys(history).length,qualified:Object.values(analysis).filter(x=>x?.eligible).length};
 }
 async function document(){
   const [html,css,js]=await Promise.all(['index.html','style.css','app.js'].map(f=>raw('public/'+f)));
-  return html.replace('/*CSS*/',()=>css).replace('/*DATA*/',()=>JSON.stringify(publicData(data)).replaceAll('<','\\u003c')).replace('/*JS*/',()=>js);
+  const backtest=await raw('data/backtest.json').then(JSON.parse).catch(()=>null);
+  const page=publicData(data);
+  if (backtest?.end<=data.date && [2,3].includes(backtest.version)) page.backtest=backtest;
+  return html.replace('/*CSS*/',()=>css).replace('/*DATA*/',()=>JSON.stringify(page).replaceAll('<','\\u003c')).replace('/*JS*/',()=>js);
 }
 async function publish(){
   await writeFile(pathTo('data/index.tmp'),await document());
@@ -28,7 +31,7 @@ async function check(){
   if(running)return running;
   if(Date.now()-lastCheck<30000)return;
   running=refresh().then(async snapshot=>{
-    if(snapshot.date!==data.date){data=report(snapshot);cache.clear();await publish()}
+    if(snapshot.date!==data.date || snapshot.updated!==data.updated || data.plan?.version!==3 || data.plan.incomplete || data.strategy.policy?.missing.length){data=report(snapshot);cache.clear();await publish()}
     lastCheck=Date.now();
   }).finally(()=>{running=null});return running;
 }
@@ -94,14 +97,14 @@ if(!process.argv.includes('--build')){
       }
       if(req.url==='/api/status')return send({date:data.date,research:true});
       if(req.url==='/api/update'&&req.method==='POST'&&req.headers['x-local']==='1'){
-        await check();await deliver();return send({date:data.date});
+        await check();await deliver();return send({date:data.date,updated:data.updated});
       }
       if(req.url.startsWith('/api/stock/')){
         const id=req.url.slice(11),s=data.stocks.find(s=>s.id===id);
         if(!s)return send({},404);
         const date=data.date;
         if(!cache.has(id)){
-          const bars=data.history[id]||await daily(id,date);
+          const bars=data.history[id]?adjusted(data.history[id]):await daily(id,date);
           if(data.date!==date||Math.abs(bars.at(-1)[2]-s.close)>.006)throw Error('收盘数据不一致');
           cache.set(id,{bars,date,analysis:analyse(bars)});
         }
@@ -113,7 +116,7 @@ if(!process.argv.includes('--build')){
   server.listen(port,'127.0.0.1',()=>console.log(`http://127.0.0.1:${port}`));
   async function tick(initial=false){
     const now=clock(),day=now.slice(0,10),time=now.slice(11,16);
-    if(day>data.date && (initial || (time>='15:10' && ![0,6].includes(new Date(day).getUTCDay()))))await check().catch(err=>console.warn(err.message));
+    if((day>data.date || data.plan?.version!==3 || data.plan.incomplete || data.strategy.policy?.missing.length) && (initial || (time>='15:10' && ![0,6].includes(new Date(day).getUTCDay()))))await check().catch(err=>console.warn(err.message));
     if(day===data.date && time>='15:10')await deliver();
   }
   if(radar){void radar.tick();setInterval(radar.tick,30000)}

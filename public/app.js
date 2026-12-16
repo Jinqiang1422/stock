@@ -42,27 +42,113 @@ function render(){
 }
 function home(){
  const label=old()?'历史精选':iso===cnClock().slice(0,10)?'今日精选':iso===new Date(Date.now()+115200000).toISOString().slice(0,10)?'明日精选':'下个交易日精选';
- $('#content').innerHTML=top(label,(iso>'2026-12-31'?'预计 ':'')+targetText)+`<div class="picks">${db.picks.map((id,i)=>{
+ $('#content').innerHTML=top(label,(iso>'2026-12-31'?'预计 ':'')+targetText)+strategyBanner()+policyPanel(db.strategy)+`<div class="picks">${db.picks.map((id,i)=>{
  const s=lookup[id],a=db.analysis[id];
  return `<article class="surface pick ${selected===id?'selected':''}" data-id="${id}"><button class="card-hit" data-action="select" data-id="${id}" aria-label="查看${name(id)}分析" aria-pressed="${selected===id}"></button><div class="line titleline"><span class="badge b${i}">0${i+1}</span><h2>${name(id)}</h2>${fullCode(id)}${star(id)}</div>
  <div class="entry"><div><div class="muted">参考买入价</div><strong><small>¥</small>${fix(a.buy)}</strong></div><div class="mini" title="近 30 个交易日收盘价">${spark(db.history[id].slice(-30).map(b=>b[2]),'st'+i,true)}</div></div>
  <div class="bottom"><div>收盘价 <b>${fix(s.close)}</b> <span class="${color(s.pct)}">${pct(s.pct)}</span></div><div>综合评分 <b class="blue">${fix(a.score,1)}</b></div></div></article>`}).join('')}</div><div id="analysis"></div>`;
- if(selected)detail();else $('#analysis').innerHTML='<div class="empty surface">本期没有满足全部条件的股票。</div>';
+ if(selected)detail();else $('#analysis').innerHTML=emptyPlan();
 }
 function chartBox(id){return `<div class="surface chartbox"><div class="line chartHead"><h2>${name(id)}</h2>${fullCode(id)}<div class="ranges">${[20,60,120].map(n=>`<button data-id="${n}" data-action="period" class="${period===n?'active':''}">${n}日</button>`).join('')}</div><button class="iconbtn expand" data-action="expand" aria-label="放大行情图" title="放大行情图">${ico('expand',17)}</button></div><div class="legend"></div><div class="plot" data-stock="${id}"></div></div>`}
 function detail(){
- const a=db.analysis[selected],s=lookup[selected],n=a.trades.length,wins=a.trades.filter(t=>t.next>0).length;
- const items=[['trend','趋势动能',`近 5 日${a.gain>0?'上涨':'下跌'} <b class="${color(a.gain)}">${fix(Math.abs(a.gain))}%</b>，收盘价比 20 日均线（${fix(a.ma20)} 元）高 ${fix(100*(s.close/a.ma20-1))}%。`],['target','买入参考',`参考限价 <b class="blue">${fix(a.buy)} 元</b>，较收盘价低 ${fix((1-a.buy/s.close)*100)}%。未回落至该价，模拟订单不成交。`],['shield','波动风险',`14 日平均真实波幅为 ${fix(a.atr)} 元，占收盘价 <b>${fix(a.atrPct)}%</b>。${a.atrPct>4?'波动偏大，警惕隔夜跳空。':'留意隔夜低开风险。'}`]];
- $('#analysis').innerHTML=`<div class="analysis">${chartBox(selected)}<aside class="surface insight"><div class="line"><h2>${ico('spark',21)} 入选解读</h2><button class="link" data-action="score">评分详情 ${ico('arrow',14)}</button></div><div class="reasons">${items.map(([ic,t,d])=>`<div class="reason ${ic}"><span>${ico(ic,18)}</span><div><h3>${t}</h3><p>${d}</p></div></div>`).join('')}</div><button class="recap" data-action="backtest">${ico('chart',17)} 历史模拟 · ${n} 次成交，隔日盈利 ${wins} 次 ${ico('arrow',15)}</button></aside></div>`;
+ const a=db.analysis[selected],s=lookup[selected],n=a.trades.length,wins=a.hits;
+ const items=[
+   ['trend',esc(a.sector),`行业涨幅领先全市场 ${fix(a.strength)} 个百分点。归母净利同比 ${pct(a.growth)}，PE ${fix(a.pe)} 倍。`],
+   ['target','交易计划',`若以 ${fix(a.buy)} 元成交，止盈 <b class="up">${fix(a.upper)}</b> 元，止损 <b class="down">${fix(a.lower)}</b> 元。按实际成交成本重算。`],
+   ['shield','仓位与退出',`单股上限 ${a.weight}%，同行业仅一只。买入次日起检查，持有满 20 个交易日按收盘价模拟退出。`]
+ ];
+ $('#analysis').innerHTML=`<div class="analysis">${chartBox(selected)}<aside class="surface insight"><div class="line"><h2>${ico('spark',21)} 入选解读</h2><button class="link" data-action="score">评分详情 ${ico('arrow',14)}</button></div><div class="reasons">${items.map(([ic,t,d])=>`<div class="reason ${ic}"><span>${ico(ic,18)}</span><div><h3>${t}</h3><p>${d}</p></div></div>`).join('')}</div><button class="recap" data-action="backtest">${ico('chart',17)} 单股模拟 · ${n} 笔，止盈 ${wins} / 止损 ${a.stops} ${ico('arrow',15)}</button></aside></div>`;
  drawAll();
 }
 function watch(){
  $('#content').innerHTML=top('我的自选','')+`<div class="surface list"><div class="listhead"><h2>自选股票 <span class="muted">${saved.size}</span></h2><button class="link" data-action="add">${ico('plus',17)} 添加股票</button></div>${saved.size?`<div class="scroll"><table><thead><tr>${['股票','收盘价','涨跌幅','最高','最低','成交额','自选'].map(v=>`<th>${v}</th>`).join('')}</tr></thead><tbody>${[...saved].map(id=>{const s=lookup[id];return `<tr><td><button class="stocklink" data-action="stock" data-id="${id}">${name(id)} ${fullCode(id)}</button></td><td>${fix(s.close)}</td><td class="${color(s.pct)}">${pct(s.pct)}</td><td>${fix(s.high)}</td><td>${fix(s.low)}</td><td>${fix(s.amount/10000)} 亿</td><td>${star(id)}</td></tr>`}).join('')}</tbody></table></div>`:`<div class="empty">${ico('star',38)}<h2>还没有自选股票</h2><p>搜索股票，或点击精选卡片上的星标加入自选。</p><button class="primary" data-action="add">搜索股票</button></div>`}</div>`;
 }
+const policyKinds={statement:'稳市表态',easing:'支持措施',purchase:'已确认增持',tightening:'融资收紧'};
+function policyPanel(r){
+ const p=r.policy;
+ if(!p)return '<div class="surface strategy-note">政策数据待更新，请刷新行情。</div>';
+ const study=p.study;
+ const items=[...p.pending,...p.events];
+ const row=e=>`<li><span>${esc(e.date.slice(5))} · ${esc(e.source)}</span><b>${p.pending.includes(e)?'下期纳入':policyKinds[e.kind]}</b><a href="${esc(e.url)}" target="_blank" rel="noopener noreferrer">${esc(e.title)} ↗</a></li>`;
+ const checks=[['站上20日线',r.last>r.average],['20日均线上行',r.rising],['5日涨幅≥2%',r.week>=2],['上涨占比≥55%',r.breadth>=55]];
+ const count=checks.filter(([,ok])=>ok).length;
+ const stats=study?.actions;
+ return `<section class="surface policy-panel">
+  <header><h2>政策与开仓时机</h2><strong class="blue">${esc(p.summary)}</strong></header>
+  <p>近 20 个交易日，${p.purchase?'已检出汇金或证金增持 ETF 的明确披露':'所查来源未确认汇金或证金增持 ETF'}。反弹条件满足 ${count} / 4 项。${p.baseCap!==r.cap?`政策调整后，新仓上限由 ${p.baseCap}% 调至 ${r.cap}%。`:''}</p>
+  ${p.missing.length?`<p class="down">${esc(p.missing.join('、'))}数据缺失，暂停政策提前试仓。</p>`:''}
+  ${stats?`<p>历史上，支持措施或确认增持后，沪深 300 在 ${study.horizon} 个交易日后累计上涨至少 10% 的有 ${stats.hits} / ${stats.outcomes.length} 期。样本有限，无法可靠估计本轮牛市概率。</p>`:''}
+  <details><summary>政策原文与反弹条件${items.length?` · ${items.length} 条`:''}</summary>
+   <p>${checks.map(([text,ok])=>`${ok?'✓':'未满足'} ${text}`).join('　')}</p>
+   <p>证监会要闻截至 15:10。沪深交易所新闻仅标日期，下一交易日收盘起计入。</p>
+   <ul>${items.map(row).join('')}</ul>
+  </details></section>`;
+}
+function policyReview(b){
+ const study=b.policyStudy;
+ if(!study)return '<p class="explain">该回测缺少政策事件统计，请重新运行回测。</p>';
+ const tableRows=[['仅大盘择时',b.technical],['正式策略',b],['放宽试仓条件',b.easingTrial]];
+ const outcomes=study.actions.outcomes;
+ return `<div class="net-check"><h3>政策信号与后续行情</h3>
+  <p>${study.start} 至 ${study.end}，按首次可用收盘价起算，沪深 300 在 ${study.horizon} 个交易日后涨幅达到 10% 的次数，含稳市表态为 ${study.support.hits} / ${study.support.outcomes.length}，仅支持措施或确认增持为 ${study.actions.hits} / ${outcomes.length}。两组各自跳过重叠期，排除未满期事件，样本可能交叉。历史频数仅描述指数表现。</p>
+  <p>本次组合回测中，正式策略与仅大盘择时有 ${b.technical.changed.length} 天仓位上限不同。放宽版允许仅凭支持措施加反弹确认提前试仓，与正式策略有 ${b.easingTrial.changed.length} 天上限不同。</p>
+  <div class="scroll"><table><thead><tr><th>择时规则</th><th>净收益</th><th>最大回撤</th><th>止盈 / 止损</th><th>期末持仓</th></tr></thead><tbody>${tableRows.map(([name,x])=>`<tr><td>${name}</td><td>${pct(x.net)}</td><td>${pct(x.drawdown)}</td><td>${x.hits} / ${x.stops}</td><td>${x.open}</td></tr>`).join('')}</tbody></table></div>
+  <details class="policy-samples"><summary>支持措施与增持样本</summary>${outcomes.map(o=>`<p>${o.date} 至 ${o.end} · ${pct(o.gain)} · <a class="blue" href="${esc(o.url)}" target="_blank" rel="noopener noreferrer">${esc(o.title)} ↗</a></p>`).join('')}</details></div>`;
+}
+function strategyBanner(){
+ const r=db.strategy;
+ if(r.problem) return `<div class="surface strategy-note">${esc(r.problem)}，暂停新增候选。</div>`;
+ return `<section class="surface strategy-banner">
+    <div><span>大盘环境</span><strong class="${r.cap?'blue':'down'}">${esc(r.label)}</strong></div>
+    <div><span>沪深 300 / 60 日均线</span><strong>${fix(r.last)} / ${fix(r.medium)}</strong></div>
+    <div><span>市场上涨占比</span><strong>${fix(r.breadth,1)}%</strong></div>
+    <div><span>沪深 300 近 5 日</span><strong class="${color(r.week)}">${pct(r.week)}</strong></div>
+    <div><span>新仓组合上限</span><strong>${r.cap}%</strong></div>
+ </section>`;
+}
+function emptyPlan(){
+ const r=db.strategy;
+ const reason=r.problem || r.reasons.join('，') || '没有股票通过全部选股条件';
+ return `<section class="surface plan-empty"><h2>本期暂停新增仓位</h2><p>${esc(reason)}。</p>
+ ${r.problem?'':`<p>估值样本 ${r.total} 只，价格与财报合格 ${r.quality} 只，行业合格 ${r.sectorPass} 只。${r.cap?`评分合格 ${r.ranked} 只，公告风险 ${r.alerts} 只，待核验 ${r.unknown} 只。`:'大盘条件未通过，跳过个股排名。'}</p>`}
+ <a class="link" href="#test">查看组合回测 ${ico('arrow',15)}</a></section>`;
+}
+const exitName={profit:'止盈',loss:'止损',timeout:'到期'};
+function equityChart(curve){
+ const values=curve.flatMap(p=>[p.net,p.benchmark,p.matched]);
+ const hi=Math.max(1,...values),lo=Math.min(-1,...values);
+ const y=value=>12+142*(hi-value)/(hi-lo);
+ const line=field=>curve.map((p,i)=>`${720*i/(curve.length-1)},${y(p[field])}`).join(' ');
+ return `<div class="equity"><div><b class="blue">组合净收益</b> · 沪深 300 · <span style="color:var(--down)">同仓位指数</span></div>
+ <svg viewBox="0 0 720 168" role="img" aria-label="组合与沪深300累计收益曲线">
+ <path d="M0 ${y(0)} H720" stroke="var(--line)" stroke-dasharray="5 4"/>
+ <polyline points="${line('benchmark')}" fill="none" stroke="var(--muted)" stroke-width="2"/>
+ <polyline points="${line('matched')}" fill="none" stroke="var(--down)" stroke-dasharray="4 3" stroke-width="1.8"/>
+ <polyline points="${line('net')}" fill="none" stroke="var(--blue)" stroke-width="2.5"/></svg>
+ <div class="line"><span>${curve[0].date}</span><span>${curve.at(-1).date}</span></div></div>`;
+}
+function portfolioView(b){
+ if(!b) return '<p class="explain">暂无可用的组合回测。运行 node stock.mjs backtest --days 243 后刷新看板。</p>';
+ const rate=value=>value==null?'—':fix(value,1)+'%';
+ const windows=(b.windows||[]).map(w=>`<tr><td>${w.start} 至 ${w.end}</td><td>${pct(w.net)}</td><td>${pct(w.benchmark)}</td><td>${pct(w.drawdown)}</td><td>${w.hits} / ${w.stops} / ${w.timeout}</td><td>${w.flatDays}</td></tr>`).join('');
+ return `<div class="listhead"><h2>逐日组合回测</h2><span class="muted">${b.start} 至 ${b.end} · ${b.sessions} 个交易日</span></div>
+ ${metricList([['组合净收益',pct(b.net)],['沪深 300',pct(b.benchmark)],['超额收益',fix(b.excess)+' 个百分点'],['最大回撤',pct(b.drawdown)]])}
+ ${equityChart(b.curve)}
+ ${metricList([['已平仓 / 盈利',`${b.trades.length} / ${b.wins} 笔`],['止盈率',rate(b.hitRate)],['止损率',rate(b.stopRate)],['净盈利胜率',rate(b.winRate)]])}
+ <p class="explain">按价格触发止盈 ${b.hits} 笔，止损 ${b.stops} 笔，到期 ${b.timeout} 笔。扣费后净收益达到 10% 的有 ${b.trades.filter(t=>t.net>=10).length} 笔。未成交 ${b.unfilled} 笔，仓位或资金限制 ${b.blocked} 笔，期末持仓 ${b.open} 笔，待执行 ${b.pending} 笔。按组合前一日收盘仓位配置沪深 300 的模拟收益为 ${pct(b.matched)}，其余资金计零息。平均仓位 ${rate(b.meanExposure)}，收盘空仓 ${b.flatDays} 天。缺失候选日线 ${b.missing} 条，持仓缺价 ${b.suspended} 次。</p>
+ ${b.netTarget?`<div class="net-check"><h3>如果目标是扣费后赚 10%</h3><p>在同一批信号下，将止盈价调到成本上方 10.15%，向上取整到分，止损仍按 −5%。独立回放共平仓 ${b.netTarget.closed} 笔，其中 ${b.netTarget.reached} 笔净收益达到 10%，止损 ${b.netTarget.stops} 笔，组合收益 ${pct(b.netTarget.net)}，最大回撤 ${pct(b.netTarget.drawdown)}。持仓提醒仍按价格涨幅 10% 触发。</p></div>`:''}
+ ${policyReview(b)}
+ ${windows?`<div class="scroll"><table><thead><tr><th>各段独立起算</th><th>组合</th><th>沪深 300</th><th>回撤</th><th>止盈 / 止损 / 到期</th><th>空仓天数</th></tr></thead><tbody>${windows}</tbody></table></div>`:''}
+ <p class="explain">初始资金 100 万元，收盘逐日计价，现金收益按零计。按当时已披露财报及公告重选，按日线模拟成交，往返成本 0.15%。分段从空仓重算。弱市低仓位也会产生正超额。历史财报修订、行业重分类与日内成交顺序均可能影响结果。</p>
+ <details class="trade-log"><summary>逐日候选与下单记录</summary><div class="scroll"><table><thead><tr><th>信号日</th><th>新仓上限</th><th>近20日政策</th><th>入选顺序及评分</th><th>模拟委托代码</th></tr></thead><tbody>${[...b.decisions].reverse().map(d=>`<tr><td>${d.date}</td><td>${d.cap}%</td><td>${d.policy?.map(k=>policyKinds[k]).join(" / ")||"—"}</td><td>${d.picks.map(s=>esc(s.name)+' '+fix(s.score,1)).join(' · ')||'—'}</td><td>${d.orders.map(code).join(' / ')||'—'}</td></tr>`).join('')}</tbody></table></div></details>
+ <details class="trade-log" open><summary>已平仓明细</summary><div class="scroll"><table><thead><tr><th>股票</th><th>信号日</th><th>买入日</th><th>成交价</th><th>卖出日</th><th>卖出价</th><th>退出原因</th><th>净收益</th></tr></thead><tbody>${[...b.trades].reverse().map(t=>`<tr><td>${esc(t.name)}</td><td>${t.signal}</td><td>${t.date}</td><td>${fix(t.fill)}</td><td>${t.exit}</td><td>${fix(t.sell)}</td><td>${exitName[t.reason]}${t.ambiguous?'（同日双触）':''}</td><td class="${color(t.net)}">${pct(t.net)}</td></tr>`).join('')}</tbody></table></div></details>`;
+}
 function test(){
- if(!selected){$('#content').innerHTML=top('策略回测','')+'<div class="empty">本期没有可回测的精选股。</div>';return}
- const a=db.analysis[selected],ts=a.trades,n=ts.length,day=ts.filter(t=>t.day>0).length,next=ts.filter(t=>t.next>0).length;
- $('#content').innerHTML=top('策略回测','')+`<section class="surface list"><div class="tabs">${db.picks.map(id=>`<button class="${id===selected?'active':''}" data-action="test" data-id="${id}">${name(id)}</button>`).join('')}</div><p class="explain">当前入选股票近 240 个可评估信号日的单股模拟，不是历史选股业绩。按回落限价成交，隔日收盘卖出，假设往返成本 0.15%。</p><div class="stats">${[['模拟成交',n+' 次'],['当日收盘浮盈',`${day} 次 · ${fix(100*day/n,1)}%`],['隔日净盈利',`${next} 次 · ${fix(100*next/n,1)}%`],['平均隔日净收益',pct(ts.reduce((r,t)=>r+t.next,0)/n)]].map(([t,v])=>`<div><span>${t}</span><b>${v}</b></div>`).join('')}</div><div class="scroll"><table><thead><tr><th>模拟买入日</th><th>成交价（前复权）</th><th>收盘浮动盈亏</th><th>模拟卖出日</th><th>隔日净收益</th></tr></thead><tbody>${ts.map(t=>`<tr><td>${t.date}</td><td>${fix(t.fill,3)}</td><td class="${color(t.day)}">${pct(t.day)}</td><td>${t.exit}</td><td class="${color(t.next)}">${pct(t.next)}</td></tr>`).join('')}</tbody></table></div></section>`;
+ const single=selected?`<section class="surface list"><div class="listhead"><h2>单股技术信号模拟</h2></div>
+ <div class="tabs">${db.picks.map(id=>`<button class="${id===selected?'active':''}" data-action="test" data-id="${id}">${name(id)}</button>`).join('')}</div>
+ <p class="explain">仅对当前股票回放技术信号，按买入后先触及的可卖出价格统计，跳过重叠交易。</p>
+ <div class="scroll"><table><thead><tr><th>买入日</th><th>成本</th><th>卖出日</th><th>退出原因</th><th>持有日数</th><th>净收益</th></tr></thead><tbody>${db.analysis[selected].trades.map(t=>`<tr><td>${t.date}</td><td>${fix(t.fill)}</td><td>${t.exit}</td><td>${exitName[t.reason]}</td><td>${t.age}</td><td class="${color(t.next)}">${pct(t.next)}</td></tr>`).join('')}</tbody></table></div></section>`:'';
+ $('#content').innerHTML=top('策略回测','')+`<section class="surface list">${portfolioView(db.backtest)}</section>`+single;
 }
 function draw(plot){
  const id=plot.dataset.stock,bars=db.history[id],w=plot.clientWidth,h=plot.clientHeight;
@@ -114,12 +200,19 @@ function dialog(title,html,wide=false){
 $('#modal').onclick=e=>{if(e.target===$('#modal'))$('#modal').close()};
 $('#modal').onclose=()=>{modalId='';$('#sheet').innerHTML='';drawAll()};
 function method(){
- dialog('选股逻辑与数据来源',`<div class="doc"><h3>01　从 ${db.stocks.length.toLocaleString()} 只 A 股中初筛</h3><p>采用 ${db.date} 新浪财经沪深京收盘行情，剔除名称含 ST、退或以 N、C 开头的股票。要求成交额至少 2 亿元，换手率 0.35% 至 15%（不含），收盘价至少 4 元，高于开盘价，涨幅 0.2% 至 6%。按成交额取前 120 只。</p><h3>02　核验日线与风险</h3><p>腾讯财经前复权日线与收盘价一致且有至少 120 根日线的股票共 ${db.verified} 只。要求收盘高于 20 日均线，近 5 日涨幅不超过 12%，近 14 日平均真实波幅（ATR）占收盘价不超过 6%，历史模拟成交至少 12 次。共 ${db.qualified} 只进入评分排名，最多展示前 3 只。</p><h3>03　定价与排序</h3><p>参考买入价 = 收盘价 − 0.25 × ATR（至少回落 0.01 元），四舍五入到分。ATR 取当日最高价与昨收的较大值减去最低价与昨收的较小值，再对近 14 日取平均。价格仅用于下个交易日的限价模拟。</p><p>综合评分为 5 项指标的加权和：当日浮盈表现 35%、隔日净盈利表现 25%、均线与涨幅趋势 20%、相对成交量 10%、波动稳定性 10%。历史比例用 20 个中性样本平滑，减少小样本影响。评分不是预测概率。</p><h3>04　怎样模拟盈亏</h3><p>回看最多 240 个已知后续两日价格的信号日。要求收阳、上涨约 0.2% 至 6%、站上 20 日均线，且满足上述波动与 5 日涨幅限制。下一交易日最低价触及限价时，取开盘价与限价中较低者模拟成交；跳过买入或卖出日一字行情。买入日收盘只统计账面盈亏，下一有行情日按收盘价卖出，扣除假设的 0.15% 往返成本。</p><p>仅模拟当前候选股的历史相似信号，未还原每日全市场排名，存在样本选择偏差。未模拟排队、最低佣金、停牌无法退出及临时公告，触价不保证实际成交。历史结果不代表未来。</p><h3>行情与更新</h3><p>来源：新浪财经（个股收盘）、腾讯财经（指数分时、个股日线）。卡片折线为近 30 个交易日收盘走势。快照生成于北京时间 ${db.updated.replace('T',' ')}。${online?'本地服务运行时，工作日 15:10 后检查收盘数据。':'目前为独立快照，请运行启动脚本联网更新。'}交易日按周末与 2026 年交易所日历估算，后续年份请核对休市公告。</p></div>`);
+ dialog('选股逻辑与数据来源',`<div class="doc"><h3>何时暂停开仓</h3><p>常规开仓要求沪深 300 站上 60 日均线，20 日均线高于 5 日前。上涨占比低于 35%、指数 5 日跌幅达到 3%，或指数在 20 日线下且 5 日涨幅不为正时暂停。谨慎期新仓组合上限 15%，常规期 45%，已有仓位占用额度。每只上限为组合上限的三分之一，每行业最多一只。</p>
+ <h3>政策如何影响择时</h3><p>核对近 20 个交易日的上交所热点动态、深交所本所要闻和证监会要闻。交易所按相关标题筛查正文。稳市表态和融资放宽作为观察依据。融资保证金上调期间，新仓上限收紧至最多 15%。</p>
+ <p>提前试仓须有汇金或证金已增持 ETF 的明确披露、来源完整且无收紧信号。沪深 300 须站上 20 日线、20 日均线上行、近 5 日涨幅至少 2%，全市场上涨占比至少 55%。此时允许在未突破 60 日线时试仓，组合上限 15%。单一来源缺失时按原有大盘条件判断，并执行已知的收紧限制。</p>
+ <p>新闻只标日期或晚于 15:10 时从下一交易日收盘计入。按公开日统计，新闻分类有遗漏，实际资金买入时间可能早于披露。以沪深 300 在 60 个交易日后的涨幅达到 10% 观察中期行情。近期事件尚待满期，历史频数难以推断政策因果。</p>
+ <h3>财报、行业与公告</h3><p>按当日东方财富估值列表，剔除 ST、退、N/C 开头及价格低于 4 元的股票，日涨幅 0.2% 至 6%。财报披露日须早于信号日，要求归母净利与增速为正、营收同比非负、经营现金流为正、滚动市盈率在 0 至 60 倍之间。行业至少 5 只，平均表现不落后全市场且上涨占比至少 40%。按流通市值取前 60 只，剔除近 14 日至 15:10 公告标题含减持、预亏、立案等风险词或公告待核验者。</p>
+ <h3>技术评分</h3><p>至少 120 根日线，日内最低价乘成交股数至少 2 亿，换手率 0.35% 至 15%（不含上限）。收阳并站上 20 日线，5 日涨幅不超过 8%，14 日平均真实波幅占比不超过 4%。近 240 个信号日需至少 5 笔不重叠的技术模拟平仓，平均净收益为正，止损占比不高于一半。综合分至少 65，最多选 3 只。</p>
+ <h3>成交和退出</h3><p>下一交易日限价为收盘价减 0.25 倍 ATR，至少减 0.01 元。低开取开盘价。跳过买入日除权、停牌、一字和未触价。按成交成本 +10% 止盈、−5% 止损，买入当日计第 1 日，次日起可卖。开盘跳空按开盘价，同日双触且顺序未知优先止损，一字或停牌延后，满 20 日收盘退出。每笔收益扣 0.15 个百分点。组合按日收盘计价，除权按参考价近似再投资。</p>
+ <p>行情来自新浪、腾讯，行业、估值、财报及公告来自东方财富。历史数据可能事后修订。触价不能保证成交，实际亏损可能超过 5%。</p></div>`);
 }
 function score(){
- const a=db.analysis[selected],t=a.trades,n=t.length;
- const rows=[['当日浮盈表现',35,0,`${n} 次模拟成交，当日收盘浮盈 ${t.filter(x=>x.day>0).length} 次`],['隔日净盈利表现',25,4,`隔日扣除模拟成本后盈利 ${t.filter(x=>x.next>0).length} 次`],['趋势动能',20,1,`5 日均线 ${fix(a.ma5)} 元，20 日均线 ${fix(a.ma20)} 元`],['成交量配合',10,2,`当日成交量为前 5 日均量的 ${fix(a.volRatio)} 倍`],['波动稳定性',10,3,`14 日平均真实波幅占收盘价 ${fix(a.atrPct)}%`]];
- dialog(name(selected)+' · 评分详情',`<div class="doc"><h3>综合评分 <b class="blue">${fix(a.score,1)} / 100</b></h3>${rows.map(([label,weight,i,desc])=>`<div class="factor"><b>${label}（权重 ${weight}%）</b><strong>${a.factors[i]}</strong><div><i style="width:${a.factors[i]}%"></i></div><p>${desc}</p></div>`).join('')}<p>综合评分用于候选股之间的相对排序，并非盈利概率。</p></div>`);
+ const a=db.analysis[selected];
+ const rows=[['历史止盈',30,0,`${a.trades.length} 笔中 ${a.hits} 笔先止盈`],['止损控制',25,1,`${a.stops} 笔先止损，计数经小样本平滑`],['趋势',15,2,`近 5 日 ${pct(a.gain)}`],['行业强度',10,3,`${esc(a.sector)} 领先 ${fix(a.strength)} 个百分点`],['基本面',10,4,`${a.period} 财报于 ${a.disclosed} 披露，归母净利同比 ${pct(a.growth)}`],['波动控制',10,5,`ATR 占比 ${fix(a.atrPct)}%`]];
+ dialog(name(selected)+' · 评分详情',`<div class="doc"><h3>综合评分 ${fix(a.score,1)} / 100</h3>${rows.map(([label,weight,i,desc])=>`<div class="factor"><b>${label}（${weight}%）</b><strong>${a.factors[i]}</strong><div><i style="width:${a.factors[i]}%"></i></div><p>${desc}</p></div>`).join('')}</div>`);
 }
 function indexDetail(i){
  const s=db.indices[i];dialog(esc(s.name)+' · 分时走势',`<div class="doc"><h2 class="${color(s.pct)}">${fix(s.close)}　${pct(s.pct)}</h2><p>${db.date}　昨收 ${fix(s.prev)}　最高 ${fix(Math.max(...s.line.map(p=>p[1])))}　最低 ${fix(Math.min(...s.line.map(p=>p[1])))}</p><div class="bigindex ${color(s.pct)}">${spark(s.line.map(p=>p[1]),'bigindex')}</div><div class="axis">09:30<span>11:30 / 13:00</span>15:00</div></div>`)
@@ -150,8 +243,8 @@ async function update(){
  if(!online){dialog('更新行情','<div class="doc"><p>当前是离线快照。双击项目文件夹内的「启动看板.cmd」，即可打开支持联网更新的版本。</p></div>');return}
  updating=true;$('.refresh').disabled=true;
  try{
-  const r=await fetch('/api/update',{method:'POST',headers:{'X-Local':'1'}});if(!r.ok)throw Error();const {date}=await r.json();
-  if(date>db.date)location.reload();else notice('暂无更新，当前为 '+db.date+' 收盘数据');
+  const r=await fetch('/api/update',{method:'POST',headers:{'X-Local':'1'}});if(!r.ok)throw Error();const {date,updated}=await r.json();
+  if(date>db.date || (updated && updated!==db.updated) || !db.strategy.policy || db.strategy.policy.missing.length || db.strategy.problem || db.strategy.unknown)location.reload();else notice('暂无更新，当前为 '+db.date+' 收盘数据');
  }catch{notice('未获取到完整收盘行情，保留 '+db.date+' 快照')}
  finally{updating=false;if($('.refresh'))$('.refresh').disabled=false}
 }
@@ -267,7 +360,7 @@ function holdingRow(p){
  const priced=p.mark?`${fix(p.mark.price)}<small>${p.mark.time||p.mark.date.slice(5)+' 收盘'}</small>`:'—';
  const actions=legacy?`<button class="blue" data-opening="${p.id}">补录股数</button><button class="muted" data-remove="${p.id}">移除</button>`:
    `<button class="blue" data-buy="${p.id}">买入</button><button class="blue" data-sell="${p.id}">卖出</button>`;
- return `<tr><td><b>${esc(p.name)}</b><small>${code(p.id)} · ${p.bought}</small></td>
+ return `<tr><td><b>${esc(p.name)}</b><small>${code(p.id)} · ${p.bought}</small>${p.review?`<small>第 20 日复核 ${p.review}</small>`:''}</td>
  <td data-label="持有 / 可卖">${legacy?'<span class="muted">待补录</span>':p.qty+'<small>可卖 '+p.available+'</small>'}</td>
  <td data-label="每股成本">${p.cost}<small>${legacy?'':cashText(p.basis)+' 元'}</small></td>
  <td data-label="现价 / 市值">${priced}${!legacy&&p.value!=null?`<small>市值 ${cashText(p.value)}</small>`:''}</td>
@@ -387,7 +480,7 @@ function editPosition(p,side='buy',original=null){
 }
 setInterval(()=>{if(view==='holdings'&&online&&!document.hidden&&!$('#modal').open)refreshPositions()},15000);
 $('#modal').addEventListener('close',()=>{if(view==='holdings'&&online)refreshPositions()});
-let labTab='research', studyId=lookup.sz300476?'sz300476':db.picks[0], radarState, labSequence=0;
+let labTab='research', studyId=lookup.sz300476?'sz300476':db.picks[0] || db.stocks[0]?.id, radarState, labSequence=0;
 let criteria=load('criteria',{growth:30, pe:20, amount:2, revenue:0, cash:true});
 const numberText=(n,suffix='')=>Number.isFinite(n)?fix(n)+suffix:'—';
 const yoy=n=>Number.isFinite(n)?pct(n):'—';
@@ -462,7 +555,7 @@ function studyReport(r){
     <h3>财报对比 <small>年初至报告期末累计 · 金额单位亿元</small></h3>
     ${f?`<div class="scroll"><table><thead><tr><th>报告期</th><th>营收</th><th>营收同比</th><th>归母净利</th><th>净利同比</th><th>毛利率</th><th>每股经营现金流（元）</th></tr></thead><tbody>${statements}</tbody></table></div>`:'<p class="lab-note">财务数据暂缺</p>'}
     <div class="study-grid"><section><h3>近期公告 <small>${esc(notices?.[0]?.source||'')}</small></h3>${news||`<p class="lab-note">${notices?'暂无公告':'公告源暂不可用'}</p>`}</section>
-    <section><h3>单股策略回测</h3>${sim?`<p>${sim.start} 至 ${sim.end}</p>${sim.count?`<p>模拟 ${sim.count} 次，盈利 ${sim.wins} 次，累计净收益 <strong class="${color(sim.net)}">${pct(sim.net)}</strong>，已平仓净值最大回撤 ${pct(sim.drawdown)}。</p>`:'<p>区间内无模拟成交。</p>'}<p>按每日精选的单股信号模拟，排除重叠交易，扣除往返 0.15% 费用。未回测全市场筛选组合。</p>`:'<p>日线不足，暂无法回测。</p>'}</section></div>
+    <section><h3>单股策略回测</h3>${sim?`<p>${sim.start} 至 ${sim.end}</p>${sim.count?`<p>模拟 ${sim.count} 次，盈利 ${sim.wins} 次，累计净收益 <strong class="${color(sim.net)}">${pct(sim.net)}</strong>，已平仓净值最大回撤 ${pct(sim.drawdown)}。</p>`:'<p>区间内无模拟成交。</p>'}<p>单股技术信号，止盈 ${sim.hits} 次，止损 ${sim.stops} 次。持有上限 20 日，排除重叠交易，往返成本 0.15%。</p>`:'<p>日线不足，暂无法回测。</p>'}</section></div>
     <p class="lab-note">收盘与日线来自新浪、腾讯，财报来自东方财富。估值来源为${esc(v?.source||'暂缺')}。${r.authorized?'同花顺已连接。':'可双击「登录同花顺.cmd」授权，同花顺估值及公告将优先使用。'}</p>`;
 }
 function screening(){

@@ -29,7 +29,7 @@ const {join}=require('node:path');
     assert.equal(await p.locator('nav a.active').getAttribute('href'),'#holdings');
   }
   await p.reload();await p.locator('#firstPosition').waitFor();
-  await p.locator('nav a[href="#home"]').click();await p.locator('.picks').waitFor();
+  await p.locator('nav a[href="#home"]').click();await p.locator('.pick.selected, .plan-empty').waitFor();
   await p.locator('nav a[href="#holdings"]').click();await p.locator('#firstPosition').waitFor();
   const click=s=>p.locator(s).first().click();
   async function submit(price,qty,date,fee,success=true){

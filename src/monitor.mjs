@@ -1,4 +1,4 @@
-import {tradingDay} from './calendar.mjs';
+import {tradingDay,following} from './calendar.mjs';
 import {clock} from './market.mjs';
 import {trade,replay,valuePortfolio} from './ledger.mjs';
 
@@ -16,6 +16,12 @@ export function position({id,cost,bought},today){
 export function levels(cost){
   const units=Math.round(cost*10000);
   return {upper:Math.ceil(units*110/10000)/100,lower:Math.floor(units*95/10000)/100};
+}
+export const holdingDays=20;
+export function reviewDate(bought) {
+  let date=bought;
+  for(let i=1;i<holdingDays;i++) date=following(date).toISOString().slice(0,10);
+  return date;
 }
 export function parseQuotes(body){
   const result=new Map();
@@ -81,7 +87,7 @@ export async function createMonitor({storage,notify,bound,stocks,marketDate=()=>
     const enabled=await bound(),stamp=now();
     const rows=list.map(p=>{
       const q=evaluate(p,observed.get(p.id),stamp);
-      return {...p,...levels(p.cost),quote:q,reference:reference(observed.get(p.id),breakEnd(stamp),stamp)};
+      return {...p,...levels(p.cost),review:reviewDate(p.bought),quote:q,reference:reference(observed.get(p.id),breakEnd(stamp),stamp)};
     });
     return {active:inSession(stamp),bound:enabled,lastCheck,warning,revision,
       ...valuePortfolio(rows,book,stocks(),marketDate(),stamp.slice(0,10))};

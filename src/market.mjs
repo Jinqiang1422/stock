@@ -1,4 +1,4 @@
-import {mkdir,writeFile,readFile,rename} from 'node:fs/promises';
+import {mkdir,readFile} from 'node:fs/promises';
 import {setTimeout as pause} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 import {resolve} from 'node:path';
@@ -29,10 +29,11 @@ export async function intraday(id){
   return {id,date:dayString(d.data.date),time:q[30].slice(8,12),name:q[1],close:+q[3],prev:+q[4],pct:+q[32],line:d.data.data.map(p=>{const [time,val,vol]=p.split(' ');return [time,+val,+vol]})};
 }
 export async function daily(id,date){
-  const d=(await json(qq+'fqkline/get?param='+id+',day,,,280,qfq')).data[id];
-  const bars=(d.qfqday||d.day).map(([t,o,c,h,l,v])=>[t,+o,+c,+h,+l,+v]).filter(b=>b[0]<=date&&b.slice(1).every(n=>Number.isFinite(n)&&n>0));
+  const {candles}=await import('./strategy.mjs');
+  const {adjusted}=await import('./model.mjs');
+  const bars=await candles(id,date);
   if(bars.at(-1)?.[0]!==date)throw Error('缺少当日行情');
-  return bars;
+  return adjusted(bars.slice(-280));
 }
 async function pool(){
   const count=Number(await json(sina+'getHQNodeStockCount?node=hs_a'));
@@ -42,10 +43,6 @@ async function pool(){
   if(new Set(stocks.map(s=>s.id)).size<count*.985)throw Error(`列表不完整 ${stocks.length}/${count}`);
   return stocks;
 }
-export function shortlist(stocks){
-  return stocks.filter(x=>!/(ST|退)|^[NC]/i.test(x.name)&&x.amount>=20000&&x.turn>=.35&&x.turn<15&&x.pct>=.2&&x.pct<=6&&x.close>x.open&&x.high>x.low&&x.close>=4)
-    .sort((a,b)=>b.amount-a.amount).slice(0,120);
-}
 export async function refresh(force=false,{persist=true}={}){
   const now=clock(),today=now.slice(0,10);
   const indices=await Promise.all(codes.map(intraday));
@@ -54,28 +51,19 @@ export async function refresh(force=false,{persist=true}={}){
   if(!persist && date!==today)return null;
   const last=persist?await readFile(pathTo('data/market.json'),'utf8').then(JSON.parse,()=>null):null;
   if(last?.date>date)throw Error('行情源日期落后');
-  if(last?.date===date&&!force)return last;
+  const reuse=last?.date===date&&!force;
+  if(reuse && last.plan?.version===3 && !last.plan.incomplete && !last.plan.risk.policy.missing.length)return last;
 
-  const stocks=await pool(),candidates=shortlist(stocks);
-  console.log(date,indices.map(a=>[a.name,a.close]),'股票数',stocks.length,'初筛',candidates.length);
-  if(candidates.length<3)throw Error('有效样本太少');
-  const history={};
-  await mapLimit(candidates,5,async s=>{
-    try{
-      const bars=await daily(s.id,date);
-      if(bars.length>=120&&[s.open,s.close,s.high,s.low].every((v,j)=>Math.abs(bars.at(-1)[j+1]-v)<.006))history[s.id]=bars;
-    }catch(e){console.warn(s.id,e.message)}
-  });
-  if(Object.keys(history).length<Math.max(3,candidates.length*.8))throw Error('日线核验未通过');
-  const snapshot={date,updated:clock().slice(0,19),indices,stocks,history};
+  const stocks=reuse?last.stocks:await pool();
+  const {enrich}=await import('./strategy.mjs');
+  const snapshot=await enrich({date,updated:clock().slice(0,19),indices,stocks,history:{}},persist);
   if(!persist)return snapshot;
   await mkdir(pathTo('data'),{recursive:true});
-  await writeFile(pathTo('data/market.tmp'),JSON.stringify(snapshot));
-  await rename(pathTo('data/market.tmp'),pathTo('data/market.json'));
-  console.log('完成日线校验',Object.keys(history).length);return snapshot;
+  const {saveJson}=await import('./research.mjs');
+  await saveJson(pathTo('data/market.json'),snapshot);
+  console.log(date, '收盘股票',stocks.length,'核验日线',Object.keys(snapshot.history).length);
+  return snapshot;
 }
-if(process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url))await refresh(true);
-
-
-
-
+if(process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
+  refresh(true).catch(error=>{console.error(error.message);process.exitCode=1});
+}

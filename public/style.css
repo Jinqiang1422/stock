@@ -84,3 +84,23 @@ nav a.unread:before{content:"";position:absolute;right:-6px;top:22%;width:6px;he
  .positionList .scroll td:last-child{font-size:12px}
  #tradeFilter{font-size:12px}
 }
+.strategy-banner{display:grid;grid-template-columns:1fr 1.45fr repeat(3,1fr);gap:18px;padding:20px 24px;margin-bottom:18px}
+.strategy-banner span,.equity,.plan-empty p{color:var(--sub);font-size:13px;line-height:1.75}
+.strategy-banner strong{display:block;font-size:19px;margin-top:5px;font-variant-numeric:tabular-nums}
+.plan-empty,.strategy-note{padding:28px 24px}.plan-empty p{margin-top:8px}.plan-empty .link{margin-top:18px;width:max-content}
+.equity{margin:10px 24px 18px}.equity svg{display:block;width:100%;max-height:280px}.equity .line{justify-content:space-between}
+.trade-log{border-top:1px solid var(--line)}.trade-log summary{cursor:pointer;padding:18px 24px;color:var(--ink);font-weight:600}
+.trade-log .scroll{max-height:440px}.trade-log th{position:sticky;top:0;background:var(--soft)}
+@media(max-width:900px){.strategy-banner{grid-template-columns:repeat(3,1fr);padding:16px;gap:14px}.strategy-banner strong{font-size:16px}}
+@media(max-width:620px){.strategy-banner{grid-template-columns:repeat(2,minmax(0,1fr))}.strategy-banner div:nth-child(2){grid-area:3/1/4/3}.equity{margin:14px}.plan-empty{padding:20px}.strategy-banner span{font-size:12px}}
+.net-check{margin:18px 24px;padding:16px 20px;border-radius:12px;background:var(--pale)}.net-check p{margin-top:6px;color:var(--sub);line-height:1.75}
+.policy-panel{padding:18px 24px;margin-bottom:18px}
+.policy-panel header{display:flex;align-items:center;flex-wrap:wrap;gap:8px 18px;margin-bottom:8px}
+.policy-panel header strong,.policy-panel summary{font-size:14px;font-weight:600}
+.policy-panel p,.policy-panel li{color:var(--sub);font-size:14px;line-height:1.85}
+.policy-panel summary,.policy-samples summary{color:var(--blue);cursor:pointer;margin-top:10px;width:fit-content}
+.policy-panel details[open] summary{margin-bottom:8px}
+.policy-panel ul{list-style:none;padding:0;margin:12px 0 0}
+.policy-panel li{display:grid;grid-template-columns:115px 90px 1fr;gap:8px;padding:8px 0;border-top:1px solid var(--line)}
+.policy-panel a{color:var(--ink);overflow-wrap:anywhere}.policy-panel a:hover{text-decoration:underline}
+@media(max-width:620px){.policy-panel{padding:16px}.policy-panel li{grid-template-columns:auto 1fr;gap:2px 12px}.policy-panel a{grid-column:1/-1}.net-check{margin:12px;padding:14px}}

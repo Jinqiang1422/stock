@@ -23,6 +23,10 @@
 !/scripts/package-cloud.mjs
 
 !/src/
+!/src/backtest.mjs
+!/src/history.mjs
+!/src/strategy.mjs
+!/src/policy.mjs
 !/src/calendar.mjs
 !/src/feishu.mjs
 !/src/ledger.mjs
@@ -44,6 +48,7 @@
 !/cloud/部署说明.md
 
 !/tests/
+!/tests/strategy.test.mjs
 !/tests/cloud.test.mjs
 !/tests/feishu.test.mjs
 !/tests/ledger.test.mjs

@@ -6,14 +6,18 @@ export function validConfig({hook,secret}){
 export function buildText(d){
   const target=following(d.date).toISOString().slice(0,10);
   const lines=[`知势｜A 股操作参考 · 下一交易日（预计 ${target}）`,`${d.date} 收盘数据 · ${d.stocks.length} 只股票初筛`];
+  if(d.strategy) lines.push(d.strategy.problem || `${d.strategy.label} · 新仓组合上限 ${d.strategy.cap}% · 市场上涨占比 ${d.strategy.breadth.toFixed(1)}%`);
+  const policy=d.strategy?.policy;
+  if(policy)lines.push('政策择时 · '+policy.summary);
   for(const [i,id] of d.picks.entries()){
     const s=d.stocks.find(x=>x.id===id),a=d.analysis[id];
     lines.push(`\n${i+1}. ${s.name.replace(/[<>\r\n]/g,'')}（${id.slice(2)}）`,
       `参考限价 ${a.buy.toFixed(2)} 元 · 收盘 ${s.close.toFixed(2)} 元`,
+      `单股上限 ${a.weight}% · 限价成交对应止盈 ${a.upper.toFixed(2)} / 止损 ${a.lower.toFixed(2)} 元`,
       `近 5 日 ${a.gain>=0?'+':''}${a.gain.toFixed(2)}% · 14 日平均波幅占比 ${a.atrPct.toFixed(2)}%`);
   }
   lines.push(d.picks.length?'\n模拟规则：仅在下一交易日回落至参考价或更低时考虑，未触及则跳过，不追价。':'\n本期没有符合条件的股票，暂时观望。',
-    '普通 A 股实行 T+1，当天浮盈不等于可实现收益。仅供研究，不保证成交或盈利。');
+    '按成交成本 +10% / −5% 跟踪，T+1 起检查，第 20 个交易日复核。跳空可能扩大损失。');
   return lines.join('\n');
 }
 export function payload(text,secret,now=Date.now()){
@@ -22,7 +26,7 @@ export function payload(text,secret,now=Date.now()){
   return body;
 }
 export function due(d,now){
-  return d.date===now.slice(0,10)&&now.slice(11,16)>='15:10'&&![0,6].includes(new Date(d.date).getUTCDay())&&d.indices.length===4&&d.indices.every(i=>i.date===d.date&&i.time>='1500')&&d.picks.every(id=>d.history[id]?.at(-1)?.[0]===d.date&&d.analysis[id]?.eligible);
+  return !d.strategy?.problem && !d.plan?.incomplete && d.date===now.slice(0,10)&&now.slice(11,16)>='15:10'&&![0,6].includes(new Date(d.date).getUTCDay())&&d.indices.length===4&&d.indices.every(i=>i.date===d.date&&i.time>='1500')&&d.picks.every(id=>d.history[id]?.at(-1)?.[0]===d.date&&d.analysis[id]?.eligible);
 }
 export async function sendTo(config,text,transport=fetch){
   if(!validConfig(config))throw Error('无效的群机器人地址');

@@ -1,43 +1,131 @@
-// Bars use [session, open, close, high, low, volume]. All inputs are forward adjusted.
-const mean=xs=>xs.reduce((a,b)=>a+b,0)/xs.length;
-const clip=n=>Math.max(0,Math.min(100,Math.round(n)));
-const price=n=>Math.round((n+1e-8)*100)/100;
-const move=(a,b)=>100*(a/b-1);
-function signal(b,i){
-  const [,o,c,h,l,v]=b[i], prev=b[i-1][2];
-  const ma=n=>mean(b.slice(i+1-n,i+1).map(k=>k[2]));
+import {levels,holdingDays} from './monitor.mjs';
+
+export const rules = {holding:holdingDays, fee:0.15, minScore:65, minSamples:5, maxPicks:3};
+const mean = values => values.reduce((sum,x)=>sum+x,0)/values.length;
+const clip = n => Math.max(0,Math.min(100,Math.round(n)));
+const price = n => Math.round((n+1e-8)*100)/100;
+const move = (a,b) => 100*(a/b-1);
+
+// Columns 6–8, when present, are amount, turnover and the exchange's reference close.
+// Rebase only on events already known at this signal's close.
+export function adjusted(bars) {
+  let factor=1;
+  const result=Array(bars.length);
+  for (let i=bars.length-1;i>=0;i--) {
+    const [date,o,c,h,l,v,,,reference]=bars[i];
+    result[i]=[date,o*factor,c*factor,h*factor,l*factor,v];
+    if (i && reference>0) factor*=reference/bars[i-1][2];
+  }
+  return result;
+}
+function signal(bars,i) {
+  const window=adjusted(bars.slice(i-19,i+1));
+  const [,open,close,high,low,volume]=window[19];
+  const ma=n=>mean(window.slice(-n).map(row=>row[2]));
   const ma5=ma(5),ma20=ma(20);
-  const atr=mean(b.slice(i-13,i+1).map((k,j)=>Math.max(k[3],b[i+j-14][2])-Math.min(k[4],b[i+j-14][2])));
-  const volRatio=v/mean(b.slice(i-5,i).map(k=>k[5]));
-  const buy=price(c-Math.max(.01,.25*atr));
-  const valid=c>o&&move(c,prev)>=.19&&move(c,prev)<6.01&&c>ma20&&h>l&&atr/c<=.06&&move(c,b[i-5][2])<=12;
-  return {buy,ma5,ma20,atr,volRatio,valid};
-}
-export function simulate(b,i){
-  const sig=signal(b,i);
-  if(!sig.valid)return null;
-  const [date,o,c,h,l]=b[i+1],exit=b[i+2];
-  if(l>sig.buy||h===l||exit[3]===exit[4])return null;
-  const fill=Math.min(o,sig.buy);
-  return {date,fill,day:move(c,fill),exit:exit[0],next:move(exit[2],fill)-.15};
-}
-export function analyse(b){
-  if(b.length<30)return null;
-  const i=b.length-1,[,,c,h,l]=b[i];
-  const {buy,atr,volRatio,ma5,ma20,valid}=signal(b,i);
-  const trades=[];
-  for(let j=i-2;j>=Math.max(20,i-241);j--){const t=simulate(b,j);if(t)trades.push(t)}
-  const n=trades.length,day=trades.filter(x=>x.day>0).length,next=trades.filter(x=>x.next>0).length;
-  const gain=move(c,b[i-5][2]),atrPct=100*atr/c;
-  // Center limited samples at 50% before scaling the two historical factors.
-  const historyScore=w=>clip(50+250*((w+10)/(n+20)-.5));
-  const factors=[historyScore(day),clip(67+move(ma5,ma20)*4+gain*2-Math.max(0,gain-9)*6),clip(98-Math.abs(volRatio-1.4)*41),clip(112-atrPct*10),historyScore(next)];
-  const score=price(factors.reduce((r,f,j)=>r+f*[.35,.2,.1,.1,.25][j],0));
-  return {buy,atr,volRatio,ma5,ma20,gain,atrPct,score,factors,eligible:valid&&n>=12,trades};
-}
-export function report(data){
-  const analysis=Object.fromEntries(Object.entries(data.history).map(([id,b])=>[id,analyse(b)]));
-  const picks=Object.keys(analysis).filter(id=>analysis[id]?.eligible).sort((a,b)=>analysis[b].score-analysis[a].score||a.localeCompare(b)).slice(0,3);
-  return {...data,picks,analysis};
+  const atr=mean(window.slice(-14).map((bar,j)=>Math.max(bar[3],window[j+5][2])-Math.min(bar[4],window[j+5][2])));
+  const volRatio=volume/mean(window.slice(-6,-1).map(row=>row[5]));
+  const buy=price(close-Math.max(.01,.25*atr));
+  const gain=move(close,window[14][2]),atrPct=100*atr/close,change=move(close,window[18][2]);
+  const valid=close>open && change>=.19 && change<6.01 && close>ma20 && high>low && atrPct<=4 && gain<=8 && buy>0;
+  return {buy,ma5,ma20,atr,volRatio,gain,atrPct,valid};
 }
 
+export function entry(bar,limit,previous) {
+  if (!bar || bar[5]<=0 || bar[4]>limit || bar[3]===bar[4]) return null;
+  if (bar[8]>0 && Math.abs(bar[8]-previous)>.005) return null;
+  return Math.min(bar[1],limit);
+}
+export function exitOrder(bar,cost,age,netTarget=false) {
+  if (!bar || age<2 || bar[3]===bar[4] || bar[5]<=0) return null;
+  const [,open,close,high,low]=bar;
+  const targets=levels(cost);
+  const lower=targets.lower;
+  // Sensitivity test only: require a full 10% gain after the assumed round trip.
+  const upper=netTarget ? Math.ceil(cost*(110+rules.fee)-1e-8)/100 : targets.upper;
+  if (open<=lower) return {reason:'loss',sell:open};
+  if (open>=upper) return {reason:'profit',sell:open};
+  if (low<=lower) return {reason:'loss',sell:lower,ambiguous:high>=upper};
+  if (high>=upper) return {reason:'profit',sell:upper};
+  if (age>=rules.holding) return {reason:'timeout',sell:close};
+  return null;
+}
+export function simulate(bars,i) {
+  if (i<19 || i+1>=bars.length) return null;
+  const sig=signal(bars,i);
+  if (!sig.valid) return null;
+  const bar=bars[i+1],fill=entry(bar,sig.buy,bars[i][2]);
+  if (!fill) return null;
+  let cost=fill;
+  for (let j=i+2;j<bars.length;j++) {
+    const row=bars[j];
+    if (row[8]>0) cost*=row[8]/bars[j-1][2];
+    const exit=exitOrder(row,cost,j-i);
+    if (exit) return {date:bar[0],fill,day:move(bar[2],fill),exit:row[0],age:j-i,...exit,next:move(exit.sell,cost)-rules.fee};
+  }
+  return {date:bar[0],fill,reason:'open'};
+}
+export function analyse(bars) {
+  if (!bars || bars.length<30) return null;
+  const last=bars.length-1;
+  const current=signal(bars,last);
+  const trades=[];
+  for (let i=Math.max(20,last-240);i<last;i++) {
+    const trade=simulate(bars,i);
+    if (!trade) continue;
+    if (trade.reason==='open') break;
+    trades.push(trade);
+    // The next signal may only be formed after this trade has exited.
+    i+=trade.age-1;
+  }
+  const n=trades.length;
+  const hits=trades.filter(t=>t.reason==='profit').length;
+  const stops=trades.filter(t=>t.reason==='loss').length;
+  const net=n?mean(trades.map(t=>t.next)):0;
+  return {...current,trades:trades.reverse(),hits,stops,net,eligible:false};
+}
+
+export function rank(plan,history) {
+  const analysis={}, ranked=[];
+  for (const stock of plan.pool) {
+    const bars=history[stock.id],bar=bars?.at(-1);
+    if (!bar || bar[0]!==plan.date || Math.abs(bar[2]-stock.close)>.006 || bars.length<120) continue;
+    const stats=analyse(bars);
+    analysis[stock.id]=stats;
+    const n=stats.trades.length;
+    const turnover=bar[5]*10000/stock.shares;
+    // Lots times the day's low give a conservative lower bound in yuan.
+    if (!stats.valid || bar[4]*bar[5]*100<2e8 || !(turnover>=.35 && turnover<15)) continue;
+    if (n<rules.minSamples || stats.net<=0 || stats.stops*2>n) continue;
+    // Shrink sparse target/stop counts toward one third each before scoring.
+    const factors=[clip(150*(stats.hits+2)/(n+6)),clip(100-100*(stats.stops+2)/(n+6)),
+      clip(60+move(stats.ma5,stats.ma20)*5+Math.min(stats.gain,6)*2),clip(55+stock.strength*18),
+      clip(50+Math.min(stock.growth,40)+Math.min(stock.revenueGrowth,20)/2),clip(115-12*stats.atrPct)];
+    const score=price(factors.reduce((sum,value,i)=>sum+value*[.30,.25,.15,.10,.10,.10][i],0));
+    Object.assign(stats,{factors,score,sector:stock.sector,strength:stock.strength,growth:stock.growth,pe:stock.pe,period:stock.period,disclosed:stock.disclosed,...levels(stats.buy)});
+    if (score>=rules.minScore && plan.risk.cap>0) ranked.push(stock.id);
+  }
+  ranked.sort((a,b)=>analysis[b].score-analysis[a].score || a.localeCompare(b));
+  return {analysis,ranked};
+}
+
+export function report(data) {
+  const plan=data.plan;
+  if (!plan || plan.date!==data.date) return {...data,picks:[],analysis:{},strategy:{problem:'等待核验当日基准、财报、行业和公告',cap:0}};
+  const {analysis,ranked}=rank(plan,data.history);
+  const picks=[],sectors=new Set();
+  for (const id of ranked) {
+    const a=analysis[id];
+    if (plan.notices?.[id]!=='clear' || sectors.has(a.sector)) continue;
+    a.eligible=true;
+    a.weight=plan.risk.cap/rules.maxPicks;
+    sectors.add(a.sector);
+    picks.push(id);
+    if (picks.length===rules.maxPicks) break;
+  }
+  const strategy={...plan.risk,total:plan.total,covered:plan.covered,quality:plan.quality,sectorPass:plan.sectorPass,
+    scanned:plan.pool.length,ranked:ranked.length,missing:plan.missing||0,problem:plan.problem,
+    alerts:ranked.filter(id=>plan.notices?.[id]==='risk').length,unknown:ranked.filter(id=>plan.notices?.[id]==null).length,
+    allocation:picks.length*plan.risk.cap/rules.maxPicks, rules};
+  return {...data,analysis,picks,strategy};
+}
