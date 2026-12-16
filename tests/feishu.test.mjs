@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {makePush,due,sendTo,validConfig,buildText} from './feishu.mjs';
-import {report} from './model.mjs';
-import data from './market-fixture.mjs';
+import {makePush,due,sendTo,validConfig,buildText} from '../src/feishu.mjs';
+import {report} from '../src/model.mjs';
+import data from './fixtures/market.mjs';
 const d=report(data),now=()=>d.date+'T16:00:00';
 const input={hook:'https://open.feishu.cn/open-apis/bot/v2/hook/00000000-0000-0000-0000-000000000000',secret:'sample-only'};
 function memory(){let value=null;return {load:async()=>value,save:async x=>{value=x}}}

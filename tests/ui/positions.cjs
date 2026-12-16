@@ -2,7 +2,7 @@ const {chromium}=require('playwright');
 const assert=require('node:assert/strict');
 const {join}=require('node:path');
 (async()=>{
- const {createMonitor}=await import('./monitor.mjs');
+ const {createMonitor}=await import('../../src/monitor.mjs');
  const b=await chromium.launch({channel:'msedge',headless:true});
  try{
   const p=await b.newPage({viewport:{width:1280,height:900}});
@@ -19,7 +19,7 @@ const {join}=require('node:path');
     const data=await monitor.request(route.request().postDataJSON());
     await route.fulfill({json:data});
   });
-  const base='http://127.0.0.1:5188';
+  const base='http://127.0.0.1:'+(process.env.PORT||5188);
   for(const path of ['/#holdings','/?view=positions','/index.html?view=positions','/index.html?view=positions#holdings']){
     await p.goto('about:blank');
     const response=await p.goto(base+path);

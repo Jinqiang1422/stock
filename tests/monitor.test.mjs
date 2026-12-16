@@ -1,8 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {evaluate,levels,position,createMonitor,parseQuotes,inSession} from './monitor.mjs';
-import {runWatch} from './cloud-watch.mjs';
-import {makePush} from './feishu.mjs';
+import {evaluate,levels,position,createMonitor,parseQuotes,inSession} from '../src/monitor.mjs';
+import {runWatch} from '../cloud/watch.mjs';
+import {makePush} from '../src/feishu.mjs';
 const day='2026-12-15',time=day+'T10:00:00',s={id:'sh600000',name:'示例'},p={...s,cost:10,bought:day};
 const quote=(price,time0=time)=>({price,time:time0,name:s.name});
 const memory=(value=null)=>({load:async()=>structuredClone(value),save:async next=>{value=structuredClone(next)}});

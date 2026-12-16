@@ -2,9 +2,9 @@ import {createHash} from 'node:crypto';
 import {writeFile,unlink,stat} from 'node:fs/promises';
 import {join} from 'node:path';
 import {setTimeout as pause} from 'node:timers/promises';
-import {clock} from './market.mjs';
-import {position,inSession,quotes,evaluate,alertText} from './monitor.mjs';
-import {sendTo,validConfig} from './notify.mjs';
+import {clock} from '../src/market.mjs';
+import {position,inSession,quotes,evaluate,alertText} from '../src/monitor.mjs';
+import {sendTo,validConfig} from '../src/notify.mjs';
 
 // Private, persistent NAS directory, shared by cold starts. Never put hooks or costs in marker names.
 export function markers(dir){

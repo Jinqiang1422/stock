@@ -1,6 +1,6 @@
 import { parseArgs } from 'node:util';
-import { readJson, research, screen, universe } from './research.mjs';
-import { pathTo } from './market.mjs';
+import { readJson, research, screen, universe } from './src/research.mjs';
+import { pathTo } from './src/market.mjs';
 
 const {values,positionals} = parseArgs({allowPositionals:true,options:{
   growth:{type:'string'},pe:{type:'string'},revenue:{type:'string'},amount:{type:'string'},

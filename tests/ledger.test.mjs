@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createMonitor} from './monitor.mjs';
-import {replay} from './ledger.mjs';
+import {createMonitor} from '../src/monitor.mjs';
+import {replay} from '../src/ledger.mjs';
 
 const id='sh600000',stock={id,name:'示例',close:13},day='2026-12-16';
 const old={id,name:'示例',cost:10,bought:'2026-12-14'};

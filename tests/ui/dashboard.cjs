@@ -1,12 +1,15 @@
 const {chromium}=require('playwright');
 const assert=require('node:assert/strict');
+const {resolve}=require('node:path');
+const root=resolve(__dirname,'../..');
+const screenshots=resolve(root,'data/screenshots');
 (async()=>{
  const b=await chromium.launch({channel:'msedge',headless:true});
  try{
   const p=await b.newPage({viewport:{width:1440,height:980}});
   const problems=[];p.on('pageerror',e=>{console.log(e);problems.push(e.toString())});
-  await p.goto('http://127.0.0.1:5188/');
-  await p.screenshot({path:'data/desktop.png',fullPage:true});
+  await p.goto('http://127.0.0.1:'+(process.env.PORT||5188)+'/');
+  await p.screenshot({path:resolve(screenshots,'desktop.png'),fullPage:true});
   p.setDefaultTimeout(3000);
   assert.equal(await p.locator('.card-hit').count(),3);
   await p.locator('.card-hit').nth(1).click();
@@ -20,12 +23,12 @@ const assert=require('node:assert/strict');
   await p.reload(); await p.locator('.pick.selected').waitFor();
   for(let w of [1280,1080,960,780,600,390,360]){
    await p.setViewportSize({width:w,height:830});
-   if(w===390||w===1080)await p.screenshot({path:`data/screen${w}.png`,fullPage:true});
+   if(w===390||w===1080)await p.screenshot({path:resolve(screenshots,`screen${w}.png`),fullPage:true});
    assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth),w);
   }
-  await p.goto(require('node:url').pathToFileURL(require('node:path').resolve('index.html')).href);
+  await p.goto(require('node:url').pathToFileURL(resolve(root,'index.html')).href);
   assert.equal(await p.locator('.card-hit').count(),3);
-  const day=require('./data/market.json').date;
+  const day=require('../../data/market.json').date;
   await p.clock.install({time:new Date(day+'T22:00:00+08:00')});
   await p.reload();
   assert.equal(await p.locator('.warning').count(),0);

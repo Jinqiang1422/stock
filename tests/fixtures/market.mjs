@@ -1,5 +1,5 @@
 // Synthetic bars for unit tests only. No local data files or network required.
-import {tradingDay} from './calendar.mjs';
+import {tradingDay} from '../../src/calendar.mjs';
 
 const date='2026-12-15',days=[];
 for(let t=Date.parse(date);days.length<140;t-=86400000){

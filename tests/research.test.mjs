@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {screen,technical} from './research.mjs';
-import {createRadar,signalFor} from './radar.mjs';
+import {screen,technical} from '../src/research.mjs';
+import {createRadar,signalFor} from '../src/radar.mjs';
 const id='sz300476',date='2026-12-14',stock={id,name:'样本',amount:20000,close:10};
 const market={stocks:[stock],date};
 const financial={growth:31,pe:19,revenueGrowth:0,cashPerShare:1,profit:1};

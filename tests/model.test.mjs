@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {simulate,report} from './model.mjs';
-import {shortlist} from './market.mjs';
-import snapshot from './market-fixture.mjs';
+import {simulate,report} from '../src/model.mjs';
+import {shortlist} from '../src/market.mjs';
+import snapshot from './fixtures/market.mjs';
 const rows=Array.from({length:23},(_,i)=>[String(i),99,100,102,98,10000]);
 rows[20]=['signal',99,101,102,98,10000];
 rows[21]=['entry',100.5,101,102,99,10000];

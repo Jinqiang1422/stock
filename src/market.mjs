@@ -3,7 +3,7 @@ import {setTimeout as pause} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 import {resolve} from 'node:path';
 
-const root=fileURLToPath(new URL('./',import.meta.url));
+const root=fileURLToPath(new URL('../',import.meta.url));
 export const pathTo=(file)=>resolve(root,file);
 const sina='https://money.finance.sina.com.cn/quotes_service/api/json_v2.php/Market_Center.';
 const qq='https://web.ifzq.gtimg.cn/appstock/app/';

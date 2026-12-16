@@ -1,7 +1,7 @@
-import {runWatch} from './cloud-watch.mjs';
-import {clock,refresh} from './market.mjs';
-import {report} from './model.mjs';
-import {buildText,due,sendTo,validConfig} from './notify.mjs';
+import {runWatch} from './watch.mjs';
+import {clock,refresh} from '../src/market.mjs';
+import {report} from '../src/model.mjs';
+import {buildText,due,sendTo,validConfig} from '../src/notify.mjs';
 import {setTimeout as pause} from 'node:timers/promises';
 
 // The only delivery path is a same-day invocation from the configured timer.

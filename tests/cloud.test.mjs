@@ -1,5 +1,5 @@
-import {createRunner} from './index.mjs';
-import snapshot from './market-fixture.mjs';
+import {createRunner} from '../cloud/index.mjs';
+import snapshot from './fixtures/market.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 const day=snapshot.date;

@@ -1,12 +1,12 @@
 import http from 'node:http';
-import { createRadar } from './radar.mjs';
-import { research, screen, universe } from './research.mjs';
-import {following} from './calendar.mjs';
-import {createMonitor} from './monitor.mjs';
-import {makePush,encryptedStore} from './feishu.mjs';
+import { createRadar } from './src/radar.mjs';
+import { research, screen, universe } from './src/research.mjs';
+import {following} from './src/calendar.mjs';
+import {createMonitor} from './src/monitor.mjs';
+import {makePush,encryptedStore} from './src/feishu.mjs';
 import {readFile,writeFile,rename} from 'node:fs/promises';
-import {clock,refresh,daily,pathTo} from './market.mjs';
-import {analyse,report} from './model.mjs';
+import {clock,refresh,daily,pathTo} from './src/market.mjs';
+import {analyse,report} from './src/model.mjs';
 
 const raw=async file=>readFile(pathTo(file),'utf8');
 let data=report(JSON.parse(await raw('data/market.json'))), running, lastCheck=0;
