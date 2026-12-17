@@ -21,6 +21,7 @@
 !/scripts/
 !/scripts/find-node.cmd
 !/scripts/package-cloud.mjs
+!/scripts/unlocks.py
 
 !/src/
 !/src/backtest.mjs
@@ -34,6 +35,7 @@
 !/src/model.mjs
 !/src/monitor.mjs
 !/src/signals.mjs
+!/src/unlocks.mjs
 !/src/notify.mjs
 !/src/radar.mjs
 !/src/research.mjs
@@ -56,6 +58,7 @@
 !/tests/model.test.mjs
 !/tests/monitor.test.mjs
 !/tests/signals.test.mjs
+!/tests/unlocks.test.mjs
 !/tests/research.test.mjs
 !/tests/fixtures/
 !/tests/fixtures/market.mjs

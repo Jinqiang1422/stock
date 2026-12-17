@@ -4,6 +4,7 @@ import { research, screen, universe } from './src/research.mjs';
 import {following} from './src/calendar.mjs';
 import {createMonitor} from './src/monitor.mjs';
 import {fiveMinuteBars} from './src/signals.mjs';
+import {createUnlocks} from './src/unlocks.mjs';
 import {makePush,encryptedStore} from './src/feishu.mjs';
 import {readFile,writeFile,rename} from 'node:fs/promises';
 import {clock,refresh,daily,pathTo} from './src/market.mjs';
@@ -45,6 +46,7 @@ if(!process.argv.includes('--build')){
     market:()=>data
   }).catch(()=>null);
   const reports = new Map();
+  const unlocks=createUnlocks();
   const monitor=await createMonitor({
     storage:preview ? {load:async()=>null,save:async()=>{}} : encryptedStore(pathTo('data/positions.local')),
     marketDate:()=>data.date,getBars:fiveMinuteBars,marketCap:()=>data.strategy.cap,
@@ -64,11 +66,15 @@ if(!process.argv.includes('--build')){
       if(req.method==='GET'&&['/','/index.html'].includes(pagePath)){
         res.setHeader('Content-Type','text/html; charset=UTF-8');res.end(await document());return;
       }
-      if(['/api/feishu','/api/positions','/api/research','/api/screen','/api/radar'].includes(req.url)){
+      if(['/api/feishu','/api/positions','/api/research','/api/screen','/api/radar','/api/unlocks'].includes(req.url)){
         if(req.method!=='POST'||req.headers['x-local']!=='1'||req.headers.origin!=='http://'+req.headers.host||req.headers['content-type']!=='application/json')return send({},403);
         let body='';req.setEncoding('utf8');
         for await(const chunk of req){body+=chunk;if(body.length>2048)return send({},413)}
         let input;try{input=JSON.parse(body)}catch{return send({},400)}
+        if(req.url==='/api/unlocks'){
+          try{return send(await unlocks(data.stocks))}
+          catch{return send({problem:'解禁日历暂不可用，请稍后重试。'},503)}
+        }
         if(req.url==='/api/radar'){
           if(!radar)return send({problem:'本机监控存储不可用'},503);
           try{return send(await radar.request(input))}catch{return send({problem:'请检查设置，最多可监控 30 只股票。'},400)}

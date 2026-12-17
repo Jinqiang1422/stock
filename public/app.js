@@ -33,7 +33,9 @@ function top(title,sub,actions=''){
 function render(){
   renderedAt=cnClock().slice(0,10)+'-'+old();
   const requested=location.hash.slice(1)||new URLSearchParams(location.search).get('view');
-  view=requested==='positions'?'holdings':['watch','test','holdings','lab'].includes(requested)?requested:'home';
+  if(requested==='unlocks')labTab='unlocks';
+  else if(requested==='lab'&&labTab==='unlocks')labTab='research';
+  view=requested==='positions'?'holdings':requested==='unlocks'?'lab':['watch','test','holdings','lab'].includes(requested)?requested:'home';
   all('nav a').forEach(a=>a.classList.toggle('active',a.hash==='#'+view));
   $('#stale').innerHTML=old()?`<p class="warning">当前为 ${db.date} 历史快照，参考价已过期。${online?'请刷新行情获取新分析。':'请运行启动脚本更新行情。'}</p>`:'';
   if(view==='lab'){lab();return}
@@ -347,6 +349,9 @@ async function refreshPositions(){
   const data=await positionsApi({op:'status'});
   if(!area.isConnected||positionsVersion!==version)return;
   portfolio=data;paintPositions();
+  if(data.rows.length&&(!unlockData||Date.now()>=unlockExpiry||unlockData.start!==cnClock().slice(0,10)))void loadUnlocks().then(()=>{
+    if(view==='holdings'&&area.isConnected&&version===positionsVersion)paintPositions();
+  });
  }catch(e){if(area.isConnected&&positionsVersion===version){$('#newPosition').disabled=true;area.innerHTML=`<div class="warning">${esc(e.message==='Failed to fetch'?'未连接到监控服务，请重新启动看板。':e.message)}</div>`}}
 }
 const moneyFormat=new Intl.NumberFormat('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -419,6 +424,7 @@ function paintPositions(){
  <div class="surface list positionList"><div class="listhead"><h2>我的持仓 <span class="muted">${rows.length} 只</span></h2><span class="muted">手动记账 · 单位为元、股</span></div>
  ${!rows.length?`<div class="empty"><span class="signal blue">${ico('target',32)}</span><h2>${trades.length?'当前已清仓':'还没有登记持仓'}</h2><p>按已成交的价格和股数记账，自动计算成本、盈亏与提醒价。</p><button class="primary" id="firstPosition">登记买入</button></div>`:`<div class="scroll"><table><thead><tr><th>股票 / 最近买入</th><th>持有 / 可卖</th><th>每股成本</th><th>现价 / 市值</th><th>浮动盈亏</th><th>已实现盈亏</th><th>止盈 / 止损</th><th>操作</th></tr></thead><tbody>${rows.map(holdingRow).join('')}</tbody></table></div>`}</div>
  ${signalPanel(rows,active,mark)}
+ ${rows.length?`<section class="surface list positionList unlockBox"><div class="listhead"><h2>持仓解禁日历</h2><a href="#unlocks" class="link">查看全市场 ${ico('arrow',14)}</a></div>${unlockSummary(rows.map(p=>p.id))}</section>`:''}
  ${ledgerPanel(trades)}
  ${rows.some(p=>p.signals)?`<section class="surface list positionList intradaySignals"><div class="listhead"><h2>技术提醒记录</h2><span class="muted">每类保留最近一次</span></div>
  ${rows.flatMap(p=>Object.values(p.signals||{}).map(r=>({...r,name:p.name}))).sort((a,b)=>b.at.localeCompare(a.at)).map(r=>`<article><div><b>${esc(r.name)}</b> · ${esc(r.label)}</div><div><p>${esc(r.reason)}</p><small>${esc(r.detail)}</small><small>${esc(r.quoteTime.replace('T',' '))} · 报价 ${fix(r.price)} 元 · ${mark[r.state]}</small></div></article>`).join('')}</section>`:''}
@@ -515,7 +521,7 @@ function study(id){
   if(!lookup[id])return;
   if($('#modal').open)$('#modal').close();
   studyId=id;labTab='research';
-  if(view==='lab'){lab();scrollTo(0,0)}else location.hash='lab';
+  if(view==='lab'&&location.hash!=='#unlocks'){lab();scrollTo(0,0)}else location.hash='lab';
 }
 function monitorButton(id){
   const on=radarState?.rows.some(row=>row.id===id);
@@ -539,12 +545,69 @@ function bindSymbol(action){
     action((exact||list[0]).id);input.value='';
   };
 }
+let unlockData,unlockPending,unlockExpiry=0;
+function loadUnlocks(){
+  if(unlockPending)return unlockPending;
+  const today=cnClock().slice(0,10);
+  if(unlockData?.start===today&&Date.now()<unlockExpiry)return Promise.resolve();
+  unlockData=null;
+  unlockPending=api('unlocks',{}).then(data=>{
+    unlockData=data;unlockExpiry=Date.now()+(data.stale?60000:300000);
+  }).catch(()=>{
+    unlockData={start:today,failed:true};unlockExpiry=Date.now()+60000;
+  }).finally(()=>{unlockPending=null});
+  return unlockPending;
+}
+function unlockNote(){
+  const d=unlockData;
+  if(!d)return '正在核对限售股解禁安排…';
+  if(d.failed)return '解禁数据暂不可用，请稍后重试。';
+  return `${d.stale?'更新失败，显示缓存 · ':''}${esc(d.start)} 至 ${esc(d.end)} · ${esc(d.source)} ${esc(d.updated.slice(11,16))} · 占比按解禁前流通市值计算`;
+}
+function unlockPercent(e){
+  return e.percent==null?'待核实':e.percent>0&&e.percent<0.01?'&lt;0.01%':fix(e.percent)+'%';
+}
+function unlockBrief(e){return esc(e.day.slice(5))+' · '+unlockPercent(e)}
+function unlockShares(e){
+  if(e.shares==null)return '待核实';
+  return e.shares>=1e8?fix(e.shares/1e8)+' 亿股':e.shares>=10000?fix(e.shares/10000)+' 万股':e.shares+' 股';
+}
+function unlockSource(e){
+  return `<a href="https://data.eastmoney.com/dxf/q/${code(e.id)}.html" target="_blank" rel="noopener noreferrer">核对批次 ↗</a>`;
+}
+function unlockSummary(ids){
+  const rows=unlockData?.events?.filter(e=>ids.includes(e.id));
+  const text=rows?.map(e=>`<div class="unlockLine"><b>${labelStock(e.id)}</b><time>${esc(e.day)}</time><span>${unlockShares(e)} · ${unlockPercent(e)}</span><span>${esc(e.type)}</span>${unlockSource(e)}</div>`).join('');
+  const none=rows&&!rows.length&&!unlockData.stale?'本期未查到匹配的解禁安排。':'';
+  return `${text||''}<p class="lab-note">${none}${unlockNote()}${rows?.length?'。解禁不代表股东会卖出。':''}</p>`;
+}
+async function unlockCalendar(seq){
+  const area=$('#labBody');
+  area.innerHTML='<p class="lab-note">正在核对 A 股解禁日历…</p>';
+  await loadUnlocks();
+  if(!area.isConnected||seq!==labSequence)return;
+  if(!unlockData?.events){area.innerHTML=`<p class="lab-note">${unlockNote()}</p>`;return}
+  area.innerHTML=`<div class="lab-row"><h2>未来 30 日解禁 <small id="unlockCount"></small></h2>
+    <div class="lab-form"><input type="search" id="unlockQuery" aria-label="查找解禁股票" placeholder="股票名称或代码"><label><input type="checkbox" id="unlockWatch"> 仅自选</label></div></div>
+    <div class="lab-note">${unlockNote()}。仅展示看板 A 股范围，日期和数量以公司公告为准。解禁不代表股东会卖出。</div>
+    <div id="unlockList"></div>`;
+  function paint(){
+    const q=$('#unlockQuery').value.trim().toLowerCase();
+    const rows=unlockData.events.filter(e=>(!$('#unlockWatch').checked||saved.has(e.id))&&
+      (e.id.includes(q)||lookup[e.id].name.toLowerCase().includes(q)));
+    $('#unlockCount').textContent=new Set(rows.map(e=>e.id)).size+' 只 · '+rows.length+' 批';
+    $('#unlockList').innerHTML=rows.length?`<div class="scroll"><table><thead><tr><th>解禁日期</th><th>股票</th><th>解禁数量</th><th>占比</th><th>限售股类型</th><th>来源</th></tr></thead><tbody>
+      ${rows.map(e=>`<tr><td>${esc(e.day)}</td><td>${learnButton(e.id)}</td><td>${unlockShares(e)}</td><td>${unlockPercent(e)}</td><td>${esc(e.type)}</td><td>${unlockSource(e)}</td></tr>`).join('')}</tbody></table></div>`:'<p class="lab-note">当前范围没有匹配的解禁安排。</p>';
+  }
+  $('#unlockQuery').oninput=paint;$('#unlockWatch').onchange=paint;paint();
+}
 function lab(){
   const seq=++labSequence;
   $('#content').innerHTML=top('投研选股',db.date)+`<section class="surface list lab">
-    <div class="tabs">${[['research','个股投研'],['radar','自动盯盘'],['screen','量化选股']].map(([key,title])=>`<button data-lab="${key}" class="${key===labTab?'active':''}">${title}</button>`).join('')}</div>
+    <div class="tabs">${[['research','个股投研'],['radar','自动盯盘'],['screen','量化选股'],['unlocks','解禁日历']].map(([key,title])=>`<button data-lab="${key}" class="${key===labTab?'active':''}">${title}</button>`).join('')}</div>
     <div id="labBody"></div></section>`;
   if(!online){$('#labBody').innerHTML='<p class="lab-note">双击「启动看板.cmd」使用联网投研、盯盘和筛选。</p>';return}
+  if(labTab==='unlocks')return unlockCalendar(seq);
   if(labTab==='screen')return screening();
   if(labTab==='radar'){
     $('#labBody').innerHTML=`<div class="lab-row">${stockForm('加入盯盘')}<form class="lab-form" id="thresholdForm"><label>涨跌幅 ± <input aria-label="提醒涨跌幅" type="number" min="0.1" max="30" step="0.1" required> %</label><button class="link">保存</button></form></div><div id="radarRows" aria-live="polite">正在读取监控状态…</div>`;
@@ -556,6 +619,9 @@ function lab(){
   const id=studyId;
   $('#labBody').innerHTML=`<div class="lab-row">${stockForm('查询')}<div class="lab-shortcuts">${[...new Set([...saved,...(radarState?.rows||[]).map(r=>r.id),...db.picks])].filter(k=>lookup[k]&&k!==id).slice(0,4).map(k=>`<button class="link" data-action="study" data-id="${k}">${name(k)}</button>`).join('')}</div></div><div id="studyResult" aria-live="polite" class="lab-note">正在读取 ${labelStock(id)} 的财报、行情与公告…</div>`;
   bindSymbol(study);
+  void loadUnlocks().then(()=>{
+    if(seq===labSequence&&$('#studyUnlocks'))$('#studyUnlocks').innerHTML=unlockSummary([id]);
+  });
   api('research',{id}).then(result=>{
     if(seq!==labSequence||!$('#studyResult'))return;
     $('#studyResult').className='';$('#studyResult').innerHTML=studyReport(result);
@@ -570,6 +636,7 @@ function studyReport(r){
   const news=notices?.slice(0,5).map(n=>`<div class="bulletin"><time>${esc(n.date)}</time>${n.url?`<a href="${esc(n.url)}" target="_blank" rel="noopener noreferrer">${esc(n.title)}</a>`:esc(n.title)}</div>`).join('');
   return `<div class="lab-row"><div class="line"><h2>${name(s.id)}</h2>${fullCode(s.id)}${star(s.id)}</div><div class="lab-shortcuts"><button class="link" data-action="stock" data-id="${s.id}">查看日线</button>${monitorButton(s.id)}</div></div>
     ${metrics}<div class="insight-text">${r.insights.map(esc).join(' ')||'部分数据暂缺，请稍后重试。'}</div>
+    <h3>限售股解禁 <small>含今日的 30 个自然日</small></h3><div id="studyUnlocks">${unlockSummary([s.id])}</div>
     <h3>财报对比 <small>年初至报告期末累计 · 金额单位亿元</small></h3>
     ${f?`<div class="scroll"><table><thead><tr><th>报告期</th><th>营收</th><th>营收同比</th><th>归母净利</th><th>净利同比</th><th>毛利率</th><th>每股经营现金流（元）</th></tr></thead><tbody>${statements}</tbody></table></div>`:'<p class="lab-note">财务数据暂缺</p>'}
     <div class="study-grid"><section><h3>近期公告 <small>${esc(notices?.[0]?.source||'')}</small></h3>${news||`<p class="lab-note">${notices?'暂无公告':'公告源暂不可用'}</p>`}</section>
@@ -582,8 +649,10 @@ function screening(){
     <label><input type="checkbox" name="cash" ${criteria.cash?'checked':''}> 经营现金流为正</label><button class="primary">开始筛选</button></form>
     <p class="lab-note">剔除 ST、退市整理、N/C 开头、无成交、亏损及市盈率非正的股票。按成交额降序排列，点击股票查看投研与模拟。</p><div id="matchList" aria-live="polite"></div>`;
   const form=$('#filters');
+  let requestId=0;
   form.onsubmit=async e=>{
     e.preventDefault();const target=$('#matchList');
+    const request=++requestId;
     const input=Object.fromEntries(fields.map(([key])=>[key,Number(form.elements[key].value)]));
     input.cash=form.elements.cash.checked;
     form.querySelector('button').disabled=true;
@@ -593,15 +662,24 @@ function screening(){
       if(!target.isConnected)return;
       criteria=input;store('criteria',criteria);
       const {matches}=data;
-      let limit=30;
+      let limit=30,hide=false;
       function paint(){
+        const ready=unlockData?.events&&!unlockData.stale;
+        const byId=new Map();
+        for(const event of unlockData?.events||[])if(!byId.has(event.id))byId.set(event.id,event);
+        const filtered=ready&&hide?matches.filter(s=>!byId.has(s.id)):matches;
         target.innerHTML=`<div class="lab-row"><h2>符合条件 ${matches.length} 只</h2><span class="muted">${data.period} 财报 · 匹配 ${data.covered} / ${data.total} 只 · 东方财富</span></div>
-          <div class="scroll"><table><thead><tr><th>股票</th><th>收盘价</th><th>市盈率</th><th>净利同比</th><th>营收同比</th><th>成交额（亿）</th><th>监控</th></tr></thead><tbody>
-          ${matches.slice(0,limit).map(s=>`<tr><td>${learnButton(s.id)}</td><td>${fix(s.close)}</td><td>${fix(s.pe)}</td><td>${yoy(s.growth)}</td><td>${yoy(s.revenueGrowth)}</td><td>${fix(s.amount/10000)}</td><td>${monitorButton(s.id)}</td></tr>`).join('')}</tbody></table></div>
-          ${limit<matches.length?'<button class="link lab-note" id="moreResults">显示更多</button>':''}`;
+          <div class="lab-note">${ready?`<label><input type="checkbox" id="skipUnlocks" ${hide?'checked':''}> 隐藏 30 日内有解禁安排的 ${matches.filter(s=>byId.has(s.id)).length} 只 · 显示 ${filtered.length} 只</label>　`:''}${unlockNote()}</div>
+          <div class="scroll"><table><thead><tr><th>股票</th><th>收盘价</th><th>市盈率</th><th>净利同比</th><th>营收同比</th><th>成交额（亿）</th><th>最近解禁 / 占比</th><th>监控</th></tr></thead><tbody>
+          ${filtered.slice(0,limit).map(s=>`<tr><td>${learnButton(s.id)}</td><td>${fix(s.close)}</td><td>${fix(s.pe)}</td><td>${yoy(s.growth)}</td><td>${yoy(s.revenueGrowth)}</td><td>${fix(s.amount/10000)}</td><td>${byId.has(s.id)?unlockBrief(byId.get(s.id)):ready?'—':'待核实'}</td><td>${monitorButton(s.id)}</td></tr>`).join('')}</tbody></table></div>
+          ${limit<filtered.length?'<button class="link lab-note" id="moreResults">显示更多</button>':''}`;
+        if($('#skipUnlocks'))$('#skipUnlocks').onchange=e=>{hide=e.target.checked;limit=30;paint()};
         if($('#moreResults'))$('#moreResults').onclick=()=>{limit+=30;paint()};
       }
+      const loading=loadUnlocks();
       paint();
+      await loading;
+      if(target.isConnected&&request===requestId)paint();
     }catch(error){target.textContent=error.message}finally{form.querySelector('button').disabled=false}
   };
   form.requestSubmit();
@@ -644,7 +722,12 @@ let radarInitialized=false;
 const pollRadar=()=>changeRadar({op:'status'});
 document.addEventListener('click',e=>{
   const tab=e.target.closest('[data-lab]'),button=e.target.closest('[data-monitor]');
-  if(tab){labTab=tab.dataset.lab;lab()}
+  if(tab){
+    labTab=tab.dataset.lab;
+    if(labTab==='unlocks'&&location.hash!=='#unlocks')location.hash='unlocks';
+    else if(labTab!=='unlocks'&&location.hash==='#unlocks')location.hash='lab';
+    else lab();
+  }
   if(button)void changeRadar({op:button.dataset.op,id:button.dataset.monitor});
 });
 if(online){void pollRadar();setInterval(pollRadar,30000)}
