@@ -388,6 +388,21 @@ function ledgerPanel(trades){
  <td><button class="blue" data-correct="${t.key}">更正</button><button class="muted" data-void="${t.key}">撤销</button></td></tr>`).join('')}</tbody></table></div>
  ${shown.length>tradeLimit?'<button id="moreTrades" class="blue">加载更多交易</button>':''}`:'<p class="tradeHint">登记买入和卖出后，可在这里查看每笔成交、税费和盈亏。清仓后仍保留记录。</p>'}</section>`;
 }
+function signalPanel(rows,active,mark){
+ if(!portfolio.technicalEnabled||!rows.length)return '';
+ const notes=rows.map(p=>{
+   const latest=Object.values(p.signals||{}).sort((a,b)=>b.at.localeCompare(a.at))[0];
+   const s=p.technical;
+   if(!s&&!latest)return '';
+   const style=s?.kind==='sell'?'down':s?.kind==='add'?'up':'blue';
+   return `<article><div><b>${esc(p.name)}</b> <span class="${style}">${esc(s?.label||'休市')}</span></div>
+    <div>${s?`<p>${esc(s.reason)}</p><small>${esc(s.detail||'')}</small>`:''}
+    ${latest?`<small>最近提醒 · ${esc(latest.quoteTime.replace('T',' '))} · ${esc(latest.label)} · ${mark[latest.state]}</small>`:''}</div></article>`;
+ }).join('');
+ return `<section class="surface list positionList intradaySignals"><div class="listhead"><h2>持仓技术信号</h2><span class="muted">5 分钟线 · 量价与 MACD</span></div>
+ ${notes||'<p class="tradeHint">交易时段内自动检查，上午 09:35、下午 13:05 起使用本时段已收完的 K 线。</p>'}
+ <p class="tradeHint">${active?'成交量与前 5 个交易日同一时段比较。':''}卖出、持有、继续买入分别按每股每日一次推送。大盘暂停开仓时不提示加仓。</p></section>`;
+}
 function paintPositions(){
  const {active,bound,rows,lastCheck,warning,trades,summary:s,revision}=portfolio;
  const area=$('#portfolio');if(!area)return;
@@ -403,7 +418,10 @@ function paintPositions(){
  ${!bound?'<p class="warning">飞书尚未绑定，无法发送持仓提醒。</p>':''}${warning&&active?`<p class="warning">${esc(warning)}</p>`:''}
  <div class="surface list positionList"><div class="listhead"><h2>我的持仓 <span class="muted">${rows.length} 只</span></h2><span class="muted">手动记账 · 单位为元、股</span></div>
  ${!rows.length?`<div class="empty"><span class="signal blue">${ico('target',32)}</span><h2>${trades.length?'当前已清仓':'还没有登记持仓'}</h2><p>按已成交的价格和股数记账，自动计算成本、盈亏与提醒价。</p><button class="primary" id="firstPosition">登记买入</button></div>`:`<div class="scroll"><table><thead><tr><th>股票 / 最近买入</th><th>持有 / 可卖</th><th>每股成本</th><th>现价 / 市值</th><th>浮动盈亏</th><th>已实现盈亏</th><th>止盈 / 止损</th><th>操作</th></tr></thead><tbody>${rows.map(holdingRow).join('')}</tbody></table></div>`}</div>
+ ${signalPanel(rows,active,mark)}
  ${ledgerPanel(trades)}
+ ${rows.some(p=>p.signals)?`<section class="surface list positionList intradaySignals"><div class="listhead"><h2>技术提醒记录</h2><span class="muted">每类保留最近一次</span></div>
+ ${rows.flatMap(p=>Object.values(p.signals||{}).map(r=>({...r,name:p.name}))).sort((a,b)=>b.at.localeCompare(a.at)).map(r=>`<article><div><b>${esc(r.name)}</b> · ${esc(r.label)}</div><div><p>${esc(r.reason)}</p><small>${esc(r.detail)}</small><small>${esc(r.quoteTime.replace('T',' '))} · 报价 ${fix(r.price)} 元 · ${mark[r.state]}</small></div></article>`).join('')}</section>`:''}
  ${records.length?`<div class="surface list positionList"><div class="listhead"><h2>最近触发记录</h2></div>${records.map(r=>`<div class="alertRow"><span class="${r.side==='profit'?'up':'down'}">${r.side==='profit'?'止盈':'止损'}</span><b>${esc(r.name)} · ${fix(r.price)} 元</b><span>${r.quoteTime.replace('T',' ')}</span><span>${mark[r.state]}</span></div>`).join('')}</div>`:''}
  <div class="surface positionNotes"><h3>记账与提醒规则</h3><p>按成交日期计算，同日按录入顺序。买入税费计入加权平均成本，卖出按比例结转成本并扣除卖出税费。累计总盈亏 = 已实现盈亏 + 浮动盈亏。未计未来卖出费用及分红送转。</p>
  <p>优先按当日有效报价估值，午休和收盘后可使用该时段末的报价，缺失时使用标明日期的收盘价。仅盘中有效报价触发飞书提醒，每股每日每个方向一次。需保持联网并运行服务，短暂触价可能漏报。</p>

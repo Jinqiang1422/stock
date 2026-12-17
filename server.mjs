@@ -3,6 +3,7 @@ import { createRadar } from './src/radar.mjs';
 import { research, screen, universe } from './src/research.mjs';
 import {following} from './src/calendar.mjs';
 import {createMonitor} from './src/monitor.mjs';
+import {fiveMinuteBars} from './src/signals.mjs';
 import {makePush,encryptedStore} from './src/feishu.mjs';
 import {readFile,writeFile,rename} from 'node:fs/promises';
 import {clock,refresh,daily,pathTo} from './src/market.mjs';
@@ -46,7 +47,7 @@ if(!process.argv.includes('--build')){
   const reports = new Map();
   const monitor=await createMonitor({
     storage:preview ? {load:async()=>null,save:async()=>{}} : encryptedStore(pathTo('data/positions.local')),
-    marketDate:()=>data.date,
+    marketDate:()=>data.date,getBars:fiveMinuteBars,marketCap:()=>data.strategy.cap,
     notify:text=>push(data,'holdings',{text}),bound:()=>push(data,'bound'),stocks:()=>data.stocks
   }).catch(()=>null);
   const deliver=()=>push(data).catch(()=>console.warn('飞书推送状态保存失败，请打开推送设置核对。'));

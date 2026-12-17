@@ -46,6 +46,11 @@ nav a.unread:before{content:"";position:absolute;right:-6px;top:22%;width:6px;he
 .monitorLine{border-top:1px solid var(--line);padding:13px 24px;gap:10px 24px;color:var(--sub);font-size:13px;flex-wrap:wrap}
 .monitorLine svg{color:var(--blue)}
 .monitorLine .link{margin-left:auto;gap:5px}
+.intradaySignals article{display:grid;grid-template-columns:190px 1fr;gap:6px 16px;border-top:1px solid var(--line);padding:14px 24px;font-size:14px;line-height:1.7}
+.intradaySignals article span{margin-left:8px;font-weight:600}
+.intradaySignals article small{display:block;color:var(--sub);font-size:13px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.intradaySignals .tradeHint{border-top:1px solid var(--line);font-size:13px}
+@media(max-width:680px){.intradaySignals article{grid-template-columns:minmax(0,1fr);padding:12px 16px}}
 .positionList th,.positionList td{padding:14px 16px}
 .positionList td small.up{color:var(--up)}
 .positionList td small.down{color:var(--down)}

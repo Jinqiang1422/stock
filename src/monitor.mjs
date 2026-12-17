@@ -1,6 +1,7 @@
 import {tradingDay,following} from './calendar.mjs';
 import {clock} from './market.mjs';
 import {trade,replay,valuePortfolio} from './ledger.mjs';
+import {closedSlot,indicators,signalForPosition,signalText} from './signals.mjs';
 
 export function inSession(now){
   const t=now.slice(11,16);
@@ -55,13 +56,15 @@ export function alertText(events){
   }),'\n按你设置的阈值提醒，未自动下单。行情可能延迟，盈亏未另扣交易费用。'].join('\n');
 }
 
-export async function createMonitor({storage,notify,bound,stocks,marketDate=()=>'',getQuotes=quotes,now=clock}){
+export async function createMonitor({storage,notify,bound,stocks,marketDate=()=>'',getQuotes=quotes,now=clock,getBars,marketCap=()=>0}){
   const saved=await storage.load()??[];
   // Legacy rows have no share counts. Leave them intact until explicitly completed.
   let list=Array.isArray(saved)?saved:saved.rows;
   let trades=saved.trades??[],revision=saved.revision??0,book=replay(trades);
   let observed=new Map(),lastCheck='',warning='',queue=Promise.resolve(),busy=false;
   let referenceKey='',retryAt=0;
+  const samples=new Map();
+  let scanning=false;
   // At lunch or after close, value today's trades without treating a session-end
   // quote as a live alert. Check once per break unless quotes are missing.
   function breakEnd(stamp){
@@ -83,13 +86,33 @@ export async function createMonitor({storage,notify,bound,stocks,marketDate=()=>
     list=next;trades=entries;book=calculated;revision=version;
   };
   const serial=fn=>{const job=queue.then(fn);queue=job.catch(()=>{});return job};
+  const due=(mark,stamp)=>mark?.date!==stamp.slice(0,10)||
+    (mark.state==='failed'&&Date.parse(stamp)-Date.parse(mark.at)>=60000);
+  function technical(p,q,stamp){
+    if(!getBars||!inSession(stamp))return null;
+    const slot=closedSlot(stamp),sample=samples.get(p.id);
+    const waiting=reason=>({label:'等待',reason});
+    if(!slot)return waiting('等待本时段第一根 5 分钟线收完');
+    if(!q||q.time<slot)return waiting('等待有效盘中报价');
+    if(sample?.slot!==slot)return waiting('正在核验 5 分钟线');
+    if(!sample.metrics)return waiting('分钟行情缺失或不完整，稍后重试');
+    const date=marketDate(),day=stamp.slice(0,10);
+    const allowAdd=marketCap()>0&&date&&following(date).toISOString().slice(0,10)===day;
+    const signal=signalForPosition(sample.metrics,q,allowAdd);
+    if(!signal)return waiting('昨收与分钟行情未核对通过，暂停技术信号');
+    if(signal.kind&&([p.profit,p.loss].some(m=>m?.date===day)||
+      (signal.kind!=='sell'&&p.signals?.sell?.date===day))){
+      return {...signal,label:'风险优先',kind:'',reason:'今日已有卖出提醒，不再提示持有或加仓'};
+    }
+    return signal;
+  }
   async function status(){
     const enabled=await bound(),stamp=now();
     const rows=list.map(p=>{
       const q=evaluate(p,observed.get(p.id),stamp);
-      return {...p,...levels(p.cost),review:reviewDate(p.bought),quote:q,reference:reference(observed.get(p.id),breakEnd(stamp),stamp)};
+      return {...p,...levels(p.cost),review:reviewDate(p.bought),quote:q,technical:technical(p,q,stamp),reference:reference(observed.get(p.id),breakEnd(stamp),stamp)};
     });
-    return {active:inSession(stamp),bound:enabled,lastCheck,warning,revision,
+    return {active:inSession(stamp),bound:enabled,lastCheck,warning,revision,technicalEnabled:!!getBars,
       ...valuePortfolio(rows,book,stocks(),marketDate(),stamp.slice(0,10))};
   }
   async function poll(){
@@ -118,7 +141,7 @@ export async function createMonitor({storage,notify,bound,stocks,marketDate=()=>
       if(!q){invalid++;continue}
       const mark=p[q.side];
       if(!q.side)continue;
-      if(mark?.date===day && !(mark.state==='failed'&&Date.parse(stamp)-Date.parse(mark.at)>=60000))continue;
+      if(!due(mark,stamp))continue;
       events.push(q);
     }
     warning=invalid?`${invalid} 只股票暂无有效盘中报价，已跳过本轮判断。`:'';
@@ -133,10 +156,64 @@ export async function createMonitor({storage,notify,bound,stocks,marketDate=()=>
     try{error=await notify(alertText(events))}catch{return}
     await record(error?'failed':'sent');
   }
+  async function sendSignals(slot){
+    if(!await bound())return;
+    const stamp=now(),events=[];
+    if(closedSlot(stamp)!==slot)return;
+    for(const p of list){
+      const q=evaluate(p,observed.get(p.id),stamp);
+      const s=technical(p,q,stamp);
+      if(!s?.kind||!due(p.signals?.[s.kind],stamp))continue;
+      events.push({...q,...s});
+    }
+    // Keep messages small even when many stocks trigger together.
+    for(let i=0;i<events.length;i+=8){
+      const at=now();
+      if(closedSlot(at)!==slot)return;
+      const batch=events.slice(i,i+8).filter(e=>evaluate(list.find(p=>p.id===e.id),e,at));
+      if(!batch.length)continue;
+      function record(state){
+        return save(list.map(p=>{
+          const e=batch.find(item=>item.id===p.id);
+          if(!e)return p;
+          const mark={state,date:at.slice(0,10),at,price:e.price,quoteTime:e.time,
+            label:e.label,reason:e.reason,detail:e.detail};
+          return {...p,signals:{...p.signals,[e.kind]:mark}};
+        }));
+      }
+      await record('unknown');
+      let error;
+      try{error=await notify(signalText(batch))}catch{continue}
+      await record(error?'failed':'sent');
+    }
+  }
+  // Download outside the trading ledger queue. Slow candles must not block price stops.
+  async function scan(){
+    const stamp=now(),slot=closedSlot(stamp);
+    if(!getBars||!slot||scanning||!list.length)return;
+    scanning=true;
+    try{
+      const ids=list.map(p=>p.id);
+      for(const id of samples.keys())if(!ids.includes(id))samples.delete(id);
+      let cursor=0;
+      async function worker(){
+        while(cursor<ids.length&&closedSlot(now())===slot){
+          const id=ids[cursor++],old=samples.get(id);
+          if(old?.slot===slot&&(old.metrics||Date.parse(stamp)<old.retryAt))continue;
+          let metrics=null;
+          try{metrics=indicators(await getBars(id),slot)}catch{}
+          samples.set(id,{slot,metrics,retryAt:Date.parse(now())+45000});
+        }
+      }
+      await Promise.all(Array.from({length:Math.min(ids.length,4)},worker));
+      await serial(()=>sendSignals(slot));
+    }finally{scanning=false}
+  }
   function tick(){
     if(busy||!list.length||(!inSession(now())&&!breakEnd(now())))return Promise.resolve();
     busy=true;
-    return serial(poll).catch(()=>{warning='本轮监控失败，请检查本机存储与飞书连接。'}).finally(()=>{busy=false});
+    return serial(poll).finally(()=>{busy=false}).then(scan)
+      .catch(()=>{warning='本轮监控失败，请检查本机存储与飞书连接。'});
   }
   async function request(input){
     if(input.op==='status')return status();
