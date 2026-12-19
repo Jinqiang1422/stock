@@ -38,14 +38,34 @@ const screenshots=resolve(root,'data/screenshots');
       await p.locator('.policy-samples summary').click();
       assert.equal(await p.locator('.policy-samples p').count(),study.actions.outcomes.length);
     }
-    await p.locator('.trade-log summary').first().click();
-    await p.locator('.trade-log tbody tr').first().waitFor();
+    const log=p.locator('.trade-log').filter({hasText:'逐日候选与下单记录'});
+    await log.locator('summary').click();
+    await log.locator('tbody tr').first().waitFor();
     for(const width of [1280,780,390,360]){
       await p.setViewportSize({width,height:830});
       assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth),width);
     }
     await p.setViewportSize({width:1440,height:980});
     await p.screenshot({path:resolve(screenshots,'portfolio.png')});
+  }
+  await p.locator('nav a[href="#national"]').click();
+  await p.locator('#ntBody').waitFor();
+  if(await p.locator('#ntFund').count()){
+    await p.locator('[data-nt="funds"]').click();
+    assert.equal(await p.locator('#ntDetails tbody tr').count(),await p.locator('#ntFund option').count());
+    await p.locator('[data-nt-day]').last().click();
+    assert.equal(await p.locator('#ntDetails tbody tr').count(),20);
+    await p.setViewportSize({width:360,height:830});
+    for(const tab of ['daily','funds','buys','stocks']){
+      await p.locator('[data-nt="'+tab+'"]').click();
+      assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth),360);
+    }
+    if(await p.locator('#ntSearch').count()){
+      await p.fill('#ntSearch','未知股票代码');
+      assert.equal(await p.locator('#ntRows tbody tr').count(),0);
+      await p.fill('#ntSearch','');
+    }
+    await p.setViewportSize({width:1440,height:980});
   }
   await p.locator('nav a').nth(1).click();await p.locator('.primary').click();await p.fill('#query','600519');await p.locator('.result .star').click();await p.locator('.stocklink').waitFor();
   await p.locator('nav a').first().click();await p.locator(count?'.pick.selected':'.plan-empty').waitFor();

@@ -4,6 +4,7 @@ import { research, screen, universe } from './src/research.mjs';
 import {following} from './src/calendar.mjs';
 import {createMonitor} from './src/monitor.mjs';
 import {fiveMinuteBars} from './src/signals.mjs';
+import {nationalSnapshot,updateNational} from './src/national.mjs';
 import {createUnlocks} from './src/unlocks.mjs';
 import {makePush,encryptedStore} from './src/feishu.mjs';
 import {readFile,writeFile,rename} from 'node:fs/promises';
@@ -19,15 +20,26 @@ function publicData(d){
   return {...rest,targetDate:following(d.date).toISOString().slice(0,10),picks,history:Object.fromEntries(picks.map(id=>[id,adjusted(history[id])])),analysis:selected(analysis),stocks,verified:Object.keys(history).length,qualified:Object.values(analysis).filter(x=>x?.eligible).length};
 }
 async function document(){
-  const [html,css,js]=await Promise.all(['index.html','style.css','app.js'].map(f=>raw('public/'+f)));
+  const [html,css,js,nationalJs]=await Promise.all(['index.html','style.css','app.js','national.js'].map(f=>raw('public/'+f)));
   const backtest=await raw('data/backtest.json').then(JSON.parse).catch(()=>null);
+  const national=await nationalSnapshot();
   const page=publicData(data);
+  if(national?.asOf<=data.date)page.national=national;
   if (backtest?.end<=data.date && [2,3].includes(backtest.version)) page.backtest=backtest;
-  return html.replace('/*CSS*/',()=>css).replace('/*DATA*/',()=>JSON.stringify(page).replaceAll('<','\\u003c')).replace('/*JS*/',()=>js);
+  return html.replace('/*CSS*/',()=>css).replace('/*DATA*/',()=>JSON.stringify(page).replaceAll('<','\\u003c')).replace('/*NATIONAL*/',()=>nationalJs).replace('/*JS*/',()=>js);
 }
-async function publish(){
-  await writeFile(pathTo('data/index.tmp'),await document());
-  await rename(pathTo('data/index.tmp'),pathTo('index.html'));
+let publishing=Promise.resolve();
+function publish(){
+  publishing=publishing.catch(()=>{}).then(async()=>{
+    await writeFile(pathTo('data/index.tmp'),await document());
+    await rename(pathTo('data/index.tmp'),pathTo('index.html'));
+  });
+  return publishing;
+}
+async function refreshNational(force=false){
+  const snapshot=await updateNational(data.date,force);
+  if(snapshot.asOf===data.date)await publish();
+  return snapshot;
 }
 async function check(){
   if(running)return running;
@@ -66,11 +78,15 @@ if(!process.argv.includes('--build')){
       if(req.method==='GET'&&['/','/index.html'].includes(pagePath)){
         res.setHeader('Content-Type','text/html; charset=UTF-8');res.end(await document());return;
       }
-      if(['/api/feishu','/api/positions','/api/research','/api/screen','/api/radar','/api/unlocks'].includes(req.url)){
+      if(['/api/feishu','/api/positions','/api/research','/api/screen','/api/radar','/api/unlocks','/api/national'].includes(req.url)){
         if(req.method!=='POST'||req.headers['x-local']!=='1'||req.headers.origin!=='http://'+req.headers.host||req.headers['content-type']!=='application/json')return send({},403);
         let body='';req.setEncoding('utf8');
         for await(const chunk of req){body+=chunk;if(body.length>2048)return send({},413)}
         let input;try{input=JSON.parse(body)}catch{return send({},400)}
+        if(req.url==='/api/national'){
+          try{return send(await refreshNational(input?.force===true))}
+          catch{return send({problem:'国家队数据暂不可用，请稍后重试。'},503)}
+        }
         if(req.url==='/api/unlocks'){
           try{return send(await unlocks(data.stocks))}
           catch{return send({problem:'解禁日历暂不可用，请稍后重试。'},503)}
@@ -102,7 +118,7 @@ if(!process.argv.includes('--build')){
         if(!['status','enable','retry','disable'].includes(input?.op))return send({},400);
         try{return send(await push(data,input.op,input))}catch{return send({problem:'无法保存本机加密配置，请检查系统权限及推送记录。'},503)}
       }
-      if(req.url==='/api/status')return send({date:data.date,research:true});
+      if(req.url==='/api/status')return send({date:data.date,research:true,national:(await nationalSnapshot())?.updated});
       if(req.url==='/api/update'&&req.method==='POST'&&req.headers['x-local']==='1'){
         await check();await deliver();return send({date:data.date,updated:data.updated});
       }
@@ -125,6 +141,11 @@ if(!process.argv.includes('--build')){
     const now=clock(),day=now.slice(0,10),time=now.slice(11,16);
     if((day>data.date || data.plan?.version!==3 || data.plan.incomplete || data.strategy.policy?.missing.length) && (initial || (time>='15:10' && ![0,6].includes(new Date(day).getUTCDay()))))await check().catch(err=>console.warn(err.message));
     if(day===data.date && time>='15:10')await deliver();
+    const national=await nationalSnapshot();
+    const due=day===data.date&&time>='15:10'&&Date.parse(now)-Date.parse(national?.updated+'Z')>=3600000;
+    if(national?.asOf!==data.date||national.missing.length||due){
+      void refreshNational().catch(err=>console.warn('国家队跟踪',err.message));
+    }
   }
   if(radar){void radar.tick();setInterval(radar.tick,30000)}
   if(!preview && monitor){void monitor.tick();setInterval(monitor.tick,15000)}

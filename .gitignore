@@ -34,6 +34,7 @@
 !/src/market.mjs
 !/src/model.mjs
 !/src/monitor.mjs
+!/src/national.mjs
 !/src/signals.mjs
 !/src/unlocks.mjs
 !/src/notify.mjs
@@ -44,6 +45,7 @@
 
 !/public/
 !/public/app.js
+!/public/national.js
 !/public/index.html
 !/public/style.css
 
@@ -58,6 +60,7 @@
 !/tests/feishu.test.mjs
 !/tests/ledger.test.mjs
 !/tests/model.test.mjs
+!/tests/national.test.mjs
 !/tests/monitor.test.mjs
 !/tests/signals.test.mjs
 !/tests/unlocks.test.mjs

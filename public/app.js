@@ -35,9 +35,10 @@ function render(){
   const requested=location.hash.slice(1)||new URLSearchParams(location.search).get('view');
   if(requested==='unlocks')labTab='unlocks';
   else if(requested==='lab'&&labTab==='unlocks')labTab='research';
-  view=requested==='positions'?'holdings':requested==='unlocks'?'lab':['watch','test','holdings','lab'].includes(requested)?requested:'home';
+  view=requested==='positions'?'holdings':requested==='unlocks'?'lab':['watch','test','holdings','lab','national'].includes(requested)?requested:'home';
   all('nav a').forEach(a=>a.classList.toggle('active',a.hash==='#'+view));
   $('#stale').innerHTML=old()?`<p class="warning">当前为 ${db.date} 历史快照，参考价已过期。${online?'请刷新行情获取新分析。':'请运行启动脚本更新行情。'}</p>`:'';
+  if(view==='national'){nationalPage();return}
   if(view==='lab'){lab();return}
   if(view==='holdings'){holdings();return}
   if(view==='home')home(); else if(view==='watch')watch(); else test();
@@ -292,7 +293,8 @@ setInterval(async()=>{
  if(document.hidden)return;
  if(renderedAt!==cnClock().slice(0,10)+'-'+old())render();
  if(!online)return;
- try{const s=await (await fetch('/api/status')).json();if(s.date>db.date&&!$('#modal').open)location.reload()}catch{}
+ try{const s=await (await fetch('/api/status')).json();if(s.date>db.date&&!$('#modal').open)location.reload();
+  else if(view==='national'&&s.national&&s.national!==db.national?.updated&&!$('#ntRefresh')?.disabled)nationalPage(true)}catch{}
 },60000);
 
 
