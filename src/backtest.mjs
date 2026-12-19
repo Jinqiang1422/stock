@@ -3,6 +3,7 @@ import {candles,plans,evaluateDay} from './strategy.mjs';
 import {download} from './history.mjs';
 import {pathTo} from './market.mjs';
 import {saveJson} from './research.mjs';
+import {reviewTrades,summarizeReviews} from './review.mjs';
 
 const change=(value,base)=>100*(value/base-1);
 const percent=(count,total)=>total?100*count/total:null;
@@ -11,7 +12,7 @@ const capital=1_000_000;
 // The daily decision is taken after marking the book. Never recycle proceeds from
 // today's exits to fund an order submitted at the previous close.
 export function portfolio(days,series,netTarget=false) {
-  const positions=new Map(),trades=[],curve=[],decisions=[];
+  const positions=new Map(),trades=[],fills=[],recommendations=[],curve=[],decisions=[];
   const bars=new Map([...series].map(([id,rows])=>[id,new Map(rows.map(row=>[row[0],row]))]));
   let cash=capital,peak=capital,drawdown=0,equity=capital;
   let pending=[],unfilled=0,blocked=0,suspended=0;
@@ -21,12 +22,28 @@ export function portfolio(days,series,netTarget=false) {
     for (const order of pending) {
       const bar=bars.get(order.id)?.get(date);
       const fill=entry(bar,order.limit,order.previous);
-      if (!fill) {unfilled++;continue;}
+      if (!fill) {
+        unfilled++;
+        order.recommendation.status='未成交';
+        order.recommendation.reason=bar?'未触及参考限价':'缺少买入日线';
+        continue;
+      }
       const minimum=order.id.startsWith('sh688')?200:100;
       const quantity=Math.floor(order.budget/order.limit/100)*100;
-      if (quantity<minimum || quantity*fill>cash) {blocked++;continue;}
+      if (quantity<minimum || quantity*fill>cash) {
+        blocked++;
+        order.recommendation.status='未成交';
+        order.recommendation.reason=quantity<minimum?'资金不足以满足最低买入单位':'可用现金不足';
+        continue;
+      }
       cash-=quantity*fill;
-      positions.set(order.id,{...order,date,quantity,fill,cost:fill,mark:fill,age:0});
+      order.recommendation.status='持有中';
+      order.recommendation.filled=true;
+      order.recommendation.fill=fill;
+      order.recommendation.quantity=quantity;
+      const position={...order,date,quantity,fill,cost:fill,mark:fill,age:0};
+      positions.set(order.id,position);
+      fills.push({id:order.id,name:order.name,signal:order.signal,date,fill,quantity,status:'open'});
     }
     let invested=0;
     for (const p of positions.values()) {
@@ -42,8 +59,15 @@ export function portfolio(days,series,netTarget=false) {
       if (exit) {
         const net=change(exit.sell,p.cost)-rules.fee;
         cash+=stake*(1+net/100);
-        trades.push({id:p.id,name:p.name,signal:p.signal,date:p.date,fill:p.fill,quantity:p.quantity,
-          exit:date,age:p.age,...exit,net});
+        const trade={id:p.id,name:p.name,signal:p.signal,date:p.date,fill:p.fill,quantity:p.quantity,
+          exit:date,age:p.age,...exit,net};
+        trades.push(trade);
+        fills.push({...trade,status:'closed'});
+        p.recommendation.status='已平仓';
+        p.recommendation.exit=date;
+        p.recommendation.sell=exit.sell;
+        p.recommendation.reason=exit.reason;
+        p.recommendation.net=net;
         positions.delete(p.id);
       } else {
         if (bar) p.mark=bar[2];
@@ -62,18 +86,39 @@ export function portfolio(days,series,netTarget=false) {
     let room=Math.min(cash,equity*risk.cap/100-invested);
     const sectors=new Set([...positions.values()].map(p=>p.sector));
     for (const pick of picks) {
+      const recommendation={signalDate:date,id:pick.id,name:pick.name,score:pick.score,reference:pick.limit,
+        status:'未成交',filled:false,reason:'',net:null};
+      recommendations.push(recommendation);
       const budget=Math.min(room,equity*pick.weight/100);
       if (positions.has(pick.id)||sectors.has(pick.sector)||budget<=0||positions.size+pending.length>=rules.maxPicks) {
         blocked++;
+        recommendation.reason=positions.has(pick.id)?'已有该股票持仓':sectors.has(pick.sector)?'已有同行业持仓':budget<=0?'仓位额度不足':'组合持仓已达上限';
         continue;
       }
-      pending.push({...pick,budget,signal:date});
+      recommendation.status='待成交';
+      pending.push({...pick,budget,signal:date,recommendation});
       sectors.add(pick.sector);
       room-=budget;
     }
     const policy=[...new Set(risk.policy?.events.map(event=>event.kind))];
     decisions.push({date,cap:risk.cap,baseCap:risk.policy?.baseCap,policy,ranked:day.ranked,picks,
       orders:pending.map(p=>p.id),missing:day.missing});
+  }
+  for (const order of pending) {
+    order.recommendation.status='待执行';
+    order.recommendation.reason='回测区间结束';
+  }
+  for (const p of positions.values()) {
+    fills.push({id:p.id,name:p.name,signal:p.signal,date:p.date,fill:p.fill,quantity:p.quantity,status:'open'});
+  }
+  const dates=days.map(day=>day.date);
+  const reviewed=reviewTrades(trades,series,dates);
+  trades.splice(0,trades.length,...reviewed);
+  const openReviews=reviewTrades([...positions.values()].map(p=>({id:p.id,name:p.name,signal:p.signal,date:p.date,fill:p.fill,quantity:p.quantity,status:'open'})),series,dates);
+  const review={summary:summarizeReviews(reviewed),trades:reviewed,open:openReviews};
+  for (const recommendation of recommendations) {
+    const trade=trades.find(item=>item.signal===recommendation.signalDate&&item.id===recommendation.id);
+    if (trade)Object.assign(recommendation,{status:'已平仓',filled:true,fill:trade.fill,exit:trade.exit,reason:trade.reason,net:trade.net});
   }
   const n=trades.length, wins=trades.filter(t=>t.net>0).length;
   const hits=trades.filter(t=>t.reason==='profit').length,stops=trades.filter(t=>t.reason==='loss').length;
@@ -82,7 +127,7 @@ export function portfolio(days,series,netTarget=false) {
     flatDays:curve.filter(point=>point.exposure===0).length,meanExposure:curve.reduce((sum,p)=>sum+p.exposure,0)/days.length,
     wins,hits,stops,timeout:n-hits-stops,winRate:percent(wins,n),hitRate:percent(hits,n),stopRate:percent(stops,n),
     unfilled,blocked,suspended,open:positions.size,pending:pending.length,missing:days.reduce((sum,d)=>sum+d.missing,0),
-    trades,curve,decisions};
+    trades,curve,decisions,recommendations,fills,review};
 }
 
 export async function backtest(end,count=81) {

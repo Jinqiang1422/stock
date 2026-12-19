@@ -39,6 +39,8 @@
 !/src/notify.mjs
 !/src/radar.mjs
 !/src/research.mjs
+!/src/risk.mjs
+!/src/review.mjs
 
 !/public/
 !/public/app.js
@@ -65,3 +67,4 @@
 !/tests/ui/
 !/tests/ui/dashboard.cjs
 !/tests/ui/positions.cjs
+!/tests/review.test.mjs

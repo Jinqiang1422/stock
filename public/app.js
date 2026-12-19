@@ -135,14 +135,23 @@ function portfolioView(b){
  const windows=(b.windows||[]).map(w=>`<tr><td>${w.start} 至 ${w.end}</td><td>${pct(w.net)}</td><td>${pct(w.benchmark)}</td><td>${pct(w.drawdown)}</td><td>${w.hits} / ${w.stops} / ${w.timeout}</td><td>${w.flatDays}</td></tr>`).join('');
  return `<div class="listhead"><h2>逐日组合回测</h2><span class="muted">${b.start} 至 ${b.end} · ${b.sessions} 个交易日</span></div>
  ${metricList([['组合净收益',pct(b.net)],['沪深 300',pct(b.benchmark)],['超额收益',fix(b.excess)+' 个百分点'],['最大回撤',pct(b.drawdown)]])}
- ${equityChart(b.curve)}
+ ${(() => {
+  const r=b.review?.summary;
+  if(!r)return '';
+  const rate=r.stopRecoveryRate==null?'—':fix(r.stopRecoveryRate,1)+'%';
+  return '<div class="review-summary"><div class="listhead"><h3>交易复盘摘要</h3><span class="muted">基于实际成交后的 MFE / MAE 及止损后路径</span></div>'+metricList([['平均最大有利波动',r.meanMfe==null?'—':pct(r.meanMfe)],['平均最大不利波动',r.meanMae==null?'—':pct(r.meanMae)],['止损后回到成本',r.recoveredAfterStop+' / '+r.stops+' 笔'],['止损后达到 +10%',String(r.targetAfterStop)+' 笔'],['止损后继续跌超 −10%',String(r.deepLossAfterStop)+' 笔'],['止损后恢复率',rate]])+'</div>';
+})()} ${equityChart(b.curve)}
  ${metricList([['已平仓 / 盈利',`${b.trades.length} / ${b.wins} 笔`],['止盈率',rate(b.hitRate)],['止损率',rate(b.stopRate)],['净盈利胜率',rate(b.winRate)]])}
  <p class="explain">按价格触发止盈 ${b.hits} 笔，止损 ${b.stops} 笔，到期 ${b.timeout} 笔。扣费后净收益达到 10% 的有 ${b.trades.filter(t=>t.net>=10).length} 笔。未成交 ${b.unfilled} 笔，仓位或资金限制 ${b.blocked} 笔，期末持仓 ${b.open} 笔，待执行 ${b.pending} 笔。按组合前一日收盘仓位配置沪深 300 的模拟收益为 ${pct(b.matched)}，其余资金计零息。平均仓位 ${rate(b.meanExposure)}，收盘空仓 ${b.flatDays} 天。缺失候选日线 ${b.missing} 条，持仓缺价 ${b.suspended} 次。</p>
  ${b.netTarget?`<div class="net-check"><h3>如果目标是扣费后赚 10%</h3><p>在同一批信号下，将止盈价调到成本上方 10.15%，向上取整到分，止损仍按 −5%。独立回放共平仓 ${b.netTarget.closed} 笔，其中 ${b.netTarget.reached} 笔净收益达到 10%，止损 ${b.netTarget.stops} 笔，组合收益 ${pct(b.netTarget.net)}，最大回撤 ${pct(b.netTarget.drawdown)}。持仓提醒仍按价格涨幅 10% 触发。</p></div>`:''}
  ${policyReview(b)}
  ${windows?`<div class="scroll"><table><thead><tr><th>各段独立起算</th><th>组合</th><th>沪深 300</th><th>回撤</th><th>止盈 / 止损 / 到期</th><th>空仓天数</th></tr></thead><tbody>${windows}</tbody></table></div>`:''}
  <p class="explain">初始资金 100 万元，收盘逐日计价，现金收益按零计。按当时已披露财报及公告重选，按日线模拟成交，往返成本 0.15%。分段从空仓重算。弱市低仓位也会产生正超额。历史财报修订、行业重分类与日内成交顺序均可能影响结果。</p>
- <details class="trade-log"><summary>逐日候选与下单记录</summary><div class="scroll"><table><thead><tr><th>信号日</th><th>新仓上限</th><th>近20日政策</th><th>入选顺序及评分</th><th>模拟委托代码</th></tr></thead><tbody>${[...b.decisions].reverse().map(d=>`<tr><td>${d.date}</td><td>${d.cap}%</td><td>${d.policy?.map(k=>policyKinds[k]).join(" / ")||"—"}</td><td>${d.picks.map(s=>esc(s.name)+' '+fix(s.score,1)).join(' · ')||'—'}</td><td>${d.orders.map(code).join(' / ')||'—'}</td></tr>`).join('')}</tbody></table></div></details>
+ ${(() => {
+  const rows=(b.recommendations||[]).slice().reverse();
+  if(!rows.length)return '';
+  return '<details class="trade-log" open><summary>推荐追踪</summary><div class="scroll"><table><thead><tr><th>信号日</th><th>股票</th><th>评分</th><th>参考买入</th><th>状态</th><th>成交价</th><th>退出原因</th><th>净收益</th></tr></thead><tbody>'+rows.map(r=>'<tr><td>'+r.signalDate+'</td><td>'+esc(r.name)+'</td><td>'+fix(r.score,1)+'</td><td>'+fix(r.reference)+'</td><td>'+esc(r.status)+'</td><td>'+(r.fill==null?'—':fix(r.fill))+'</td><td>'+esc(r.reason||'—')+'</td><td class="'+color(r.net)+'">'+(r.net==null?'—':pct(r.net))+'</td></tr>').join('')+'</tbody></table></div></details>';
+})()} <details class="trade-log"><summary>逐日候选与下单记录</summary><div class="scroll"><table><thead><tr><th>信号日</th><th>新仓上限</th><th>近20日政策</th><th>入选顺序及评分</th><th>模拟委托代码</th></tr></thead><tbody>${[...b.decisions].reverse().map(d=>`<tr><td>${d.date}</td><td>${d.cap}%</td><td>${d.policy?.map(k=>policyKinds[k]).join(" / ")||"—"}</td><td>${d.picks.map(s=>esc(s.name)+' '+fix(s.score,1)).join(' · ')||'—'}</td><td>${d.orders.map(code).join(' / ')||'—'}</td></tr>`).join('')}</tbody></table></div></details>
  <details class="trade-log" open><summary>已平仓明细</summary><div class="scroll"><table><thead><tr><th>股票</th><th>信号日</th><th>买入日</th><th>成交价</th><th>卖出日</th><th>卖出价</th><th>退出原因</th><th>净收益</th></tr></thead><tbody>${[...b.trades].reverse().map(t=>`<tr><td>${esc(t.name)}</td><td>${t.signal}</td><td>${t.date}</td><td>${fix(t.fill)}</td><td>${t.exit}</td><td>${fix(t.sell)}</td><td>${exitName[t.reason]}${t.ambiguous?'（同日双触）':''}</td><td class="${color(t.net)}">${pct(t.net)}</td></tr>`).join('')}</tbody></table></div></details>`;
 }
 function test(){

@@ -115,3 +115,5 @@ nav a.unread:before{content:"";position:absolute;right:-6px;top:22%;width:6px;he
 .policy-panel li{display:grid;grid-template-columns:115px 90px 1fr;gap:8px;padding:8px 0;border-top:1px solid var(--line)}
 .policy-panel a{color:var(--ink);overflow-wrap:anywhere}.policy-panel a:hover{text-decoration:underline}
 @media(max-width:620px){.policy-panel{padding:16px}.policy-panel li{grid-template-columns:auto 1fr;gap:2px 12px}.policy-panel a{grid-column:1/-1}.net-check{margin:12px;padding:14px}}
+.review-summary{border-top:1px solid var(--line);padding:18px 24px 4px}.review-summary .listhead{margin-bottom:12px}.review-summary .stats{border:1px solid var(--line);border-radius:10px}.review-summary .stats>div{padding:16px}.review-summary .stats>div+div{border-left:1px solid var(--line)}
+@media(max-width:700px){.review-summary{padding:16px 14px 2px}.review-summary .stats{grid-template-columns:repeat(2,minmax(0,1fr))}.review-summary .stats>div{padding:12px}.review-summary .stats>div:nth-child(odd){border-left:0}.review-summary .stats>div:nth-child(n+3){border-top:1px solid var(--line)}}

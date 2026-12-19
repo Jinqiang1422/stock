@@ -2,6 +2,7 @@ import {tradingDay,following} from './calendar.mjs';
 import {clock} from './market.mjs';
 import {trade,replay,valuePortfolio} from './ledger.mjs';
 import {closedSlot,indicators,signalForPosition,signalText} from './signals.mjs';
+import {maxMonitorPositions,riskGate} from './risk.mjs';
 
 export function inSession(now){
   const t=now.slice(11,16);
@@ -97,9 +98,13 @@ export async function createMonitor({storage,notify,bound,stocks,marketDate=()=>
     if(sample?.slot!==slot)return waiting('正在核验 5 分钟线');
     if(!sample.metrics)return waiting('分钟行情缺失或不完整，稍后重试');
     const date=marketDate(),day=stamp.slice(0,10);
-    const allowAdd=marketCap()>0&&date&&following(date).toISOString().slice(0,10)===day;
-    const signal=signalForPosition(sample.metrics,q,allowAdd);
+    const stock=stocks().find(item=>item.id===p.id);
+    const gate=riskGate({marketCap:marketCap(),marketDate:date,signalDate:day,positionCount:list.length,
+      maxPositions:maxMonitorPositions,alreadyHolding:false,
+      sectorHeld:!!stock?.sector&&list.some(item=>item.id!==p.id&&stocks().find(stockItem=>stockItem.id===item.id)?.sector===stock.sector)});
+    const signal=signalForPosition(sample.metrics,q,gate.allowed);
     if(!signal)return waiting('昨收与分钟行情未核对通过，暂停技术信号');
+    if(signal.kind==='add'&&!gate.allowed)return waiting(gate.reasons.join('，'));
     if(signal.kind&&([p.profit,p.loss].some(m=>m?.date===day)||
       (signal.kind!=='sell'&&p.signals?.sell?.date===day))){
       return {...signal,label:'风险优先',kind:'',reason:'今日已有卖出提醒，不再提示持有或加仓'};
