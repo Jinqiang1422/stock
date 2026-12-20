@@ -39,7 +39,7 @@ async function pool(){
   const count=Number(await json(sina+'getHQNodeStockCount?node=hs_a'));
   if(count<4000||count>15000||!Number.isInteger(count))throw Error('市场数量异常');
   const pages=await mapLimit(Array.from({length:Math.ceil(count/100)},(_,i)=>i+1),4,i=>json(sina+`getHQNodeData?page=${i}&num=100&sort=symbol&asc=1&node=hs_a&symbol=&_s_r_a=page`));
-  const stocks=pages.flat().filter(x=>/^(sh6|sz[03]|bj[498])\d{5}$/.test(x?.symbol)).map(x=>({id:x.symbol,name:x.name,close:+x.trade,pct:+x.changepercent,amount:Math.round(x.amount/10000),turn:+x.turnoverratio,open:+x.open,high:+x.high,low:+x.low}));
+  const stocks=pages.flat().filter(x=>/^(sh6|sz[03]|bj[498])\d{5}$/.test(x?.symbol)).map(x=>({id:x.symbol,name:x.name,close:+x.trade,pct:+x.changepercent,amount:Math.round(x.amount/10000),volume:+x.volume,turn:+x.turnoverratio,open:+x.open,high:+x.high,low:+x.low}));
   if(new Set(stocks.map(s=>s.id)).size<count*.985)throw Error(`列表不完整 ${stocks.length}/${count}`);
   return stocks;
 }

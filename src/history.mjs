@@ -5,9 +5,12 @@ import { pathTo, json } from './market.mjs';
 import {table, fields, financial} from './research.mjs';
 
 const root = pathTo('data/replay');
+export async function readReplay(key) {
+  return JSON.parse(gunzipSync(await readFile(`${root}/${key}.gz`)));
+}
 export async function cached(key, load) {
   const file = `${root}/${key}.gz`;
-  try { return JSON.parse(gunzipSync(await readFile(file))); }
+  try { return await readReplay(key); }
   catch (error) { if (error.code !== 'ENOENT') throw error; }
   const result = await load();
   await mkdir(root, {recursive:true});

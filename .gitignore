@@ -26,6 +26,8 @@
 !/src/
 !/src/backtest.mjs
 !/src/history.mjs
+!/src/pulse.mjs
+!/src/pulse-store.mjs
 !/src/strategy.mjs
 !/src/policy.mjs
 !/src/calendar.mjs
@@ -46,6 +48,7 @@
 !/public/
 !/public/app.js
 !/public/national.js
+!/public/pulse.js
 !/public/index.html
 !/public/style.css
 
@@ -60,6 +63,7 @@
 !/tests/feishu.test.mjs
 !/tests/ledger.test.mjs
 !/tests/model.test.mjs
+!/tests/pulse.test.mjs
 !/tests/national.test.mjs
 !/tests/monitor.test.mjs
 !/tests/signals.test.mjs
@@ -69,5 +73,6 @@
 !/tests/fixtures/market.mjs
 !/tests/ui/
 !/tests/ui/dashboard.cjs
+!/tests/ui/pulse.cjs
 !/tests/ui/positions.cjs
 !/tests/review.test.mjs

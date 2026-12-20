@@ -35,9 +35,10 @@ function render(){
   const requested=location.hash.slice(1)||new URLSearchParams(location.search).get('view');
   if(requested==='unlocks')labTab='unlocks';
   else if(requested==='lab'&&labTab==='unlocks')labTab='research';
-  view=requested==='positions'?'holdings':requested==='unlocks'?'lab':['watch','test','holdings','lab','national'].includes(requested)?requested:'home';
+  view=requested==='positions'?'holdings':requested==='unlocks'?'lab':['watch','test','holdings','lab','national','pulse'].includes(requested)?requested:'home';
   all('nav a').forEach(a=>a.classList.toggle('active',a.hash==='#'+view));
   $('#stale').innerHTML=old()?`<p class="warning">当前为 ${db.date} 历史快照，参考价已过期。${online?'请刷新行情获取新分析。':'请运行启动脚本更新行情。'}</p>`:'';
+  if(view==='pulse'){pulsePage();return}
   if(view==='national'){nationalPage();return}
   if(view==='lab'){lab();return}
   if(view==='holdings'){holdings();return}
@@ -45,7 +46,7 @@ function render(){
 }
 function home(){
  const label=old()?'历史精选':iso===cnClock().slice(0,10)?'今日精选':iso===new Date(Date.now()+115200000).toISOString().slice(0,10)?'明日精选':'下个交易日精选';
- $('#content').innerHTML=top(label,(iso>'2026-12-31'?'预计 ':'')+targetText)+strategyBanner()+policyPanel(db.strategy)+`<div class="picks">${db.picks.map((id,i)=>{
+ $('#content').innerHTML=top(label,(iso>'2026-12-31'?'预计 ':'')+targetText)+strategyBanner()+pulseBrief()+policyPanel(db.strategy)+`<div class="picks">${db.picks.map((id,i)=>{
  const s=lookup[id],a=db.analysis[id];
  return `<article class="surface pick ${selected===id?'selected':''}" data-id="${id}"><button class="card-hit" data-action="select" data-id="${id}" aria-label="查看${name(id)}分析" aria-pressed="${selected===id}"></button><div class="line titleline"><span class="badge b${i}">0${i+1}</span><h2>${name(id)}</h2>${fullCode(id)}${star(id)}</div>
  <div class="entry"><div><div class="muted">参考买入价</div><strong><small>¥</small>${fix(a.buy)}</strong></div><div class="mini" title="近 30 个交易日收盘价">${spark(db.history[id].slice(-30).map(b=>b[2]),'st'+i,true)}</div></div>
@@ -231,7 +232,7 @@ function indexDetail(i){
 }
 async function stock(id){
  $('#results').hidden=true;$('#query').value='';modalId=id;
- const s=lookup[id];dialog(`${name(id)} ${fullCode(id)}`,`<div class="stocksummary"><h2 class="${color(s.pct)}">${fix(s.close)}　${pct(s.pct)}</h2><div class="line"><button class="link" data-action="study" data-id="${id}">个股投研</button>${star(id)}</div></div><div class="brief">${db.date}　开盘 ${fix(s.open)}　最高 ${fix(s.high)}　最低 ${fix(s.low)}　换手 ${fix(s.turn)}%</div><div id="subchart" class="doc">正在读取日线…</div>`,true);
+ const s=lookup[id];dialog(`${name(id)} ${fullCode(id)}`,`<div class="stocksummary"><h2 class="${color(s.pct)}">${fix(s.close)}　${pct(s.pct)}</h2><div class="line"><button class="link" data-action="study" data-id="${id}">个股投研</button>${star(id)}</div></div><div class="brief">${db.date}　开盘 ${fix(s.open)}　最高 ${fix(s.high)}　最低 ${fix(s.low)}　换手 ${fix(s.turn)}%</div>${pulseStock(id)}<div id="subchart" class="doc">正在读取日线…</div>`,true);
  try{
    if(!db.history[id]){
      if(!online)throw Error();

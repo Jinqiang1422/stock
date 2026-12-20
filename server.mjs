@@ -1,4 +1,5 @@
 import http from 'node:http';
+import {pulseSnapshot,fillPulse} from './src/pulse-store.mjs';
 import { createRadar } from './src/radar.mjs';
 import { research, screen, universe } from './src/research.mjs';
 import {following} from './src/calendar.mjs';
@@ -19,14 +20,19 @@ function publicData(d){
   const selected=obj=>Object.fromEntries(picks.map(id=>[id,obj[id]]));
   return {...rest,targetDate:following(d.date).toISOString().slice(0,10),picks,history:Object.fromEntries(picks.map(id=>[id,adjusted(history[id])])),analysis:selected(analysis),stocks,verified:Object.keys(history).length,qualified:Object.values(analysis).filter(x=>x?.eligible).length};
 }
+async function localTest(date){
+  const test=await raw('data/backtest.json').then(JSON.parse).catch(()=>null);
+  return test?.end<=date&&[2,3].includes(test.version)?test:null;
+}
 async function document(){
-  const [html,css,js,nationalJs]=await Promise.all(['index.html','style.css','app.js','national.js'].map(f=>raw('public/'+f)));
-  const backtest=await raw('data/backtest.json').then(JSON.parse).catch(()=>null);
+  const [html,css,js,nationalJs,pulseJs]=await Promise.all(['index.html','style.css','app.js','national.js','pulse.js'].map(f=>raw('public/'+f)));
+  const snapshot=data,backtest=await localTest(snapshot.date);
   const national=await nationalSnapshot();
-  const page=publicData(data);
-  if(national?.asOf<=data.date)page.national=national;
-  if (backtest?.end<=data.date && [2,3].includes(backtest.version)) page.backtest=backtest;
-  return html.replace('/*CSS*/',()=>css).replace('/*DATA*/',()=>JSON.stringify(page).replaceAll('<','\\u003c')).replace('/*NATIONAL*/',()=>nationalJs).replace('/*JS*/',()=>js);
+  const page=publicData(snapshot);
+  page.pulse=await pulseSnapshot(snapshot,backtest);
+  if(national?.asOf<=snapshot.date)page.national=national;
+  if (backtest) page.backtest=backtest;
+  return html.replace('/*CSS*/',()=>css).replace('/*DATA*/',()=>JSON.stringify(page).replaceAll('<','\\u003c')).replace('/*NATIONAL*/',()=>nationalJs).replace('/*PULSE*/',()=>pulseJs).replace('/*JS*/',()=>js);
 }
 let publishing=Promise.resolve();
 function publish(){
@@ -78,11 +84,20 @@ if(!process.argv.includes('--build')){
       if(req.method==='GET'&&['/','/index.html'].includes(pagePath)){
         res.setHeader('Content-Type','text/html; charset=UTF-8');res.end(await document());return;
       }
-      if(['/api/feishu','/api/positions','/api/research','/api/screen','/api/radar','/api/unlocks','/api/national'].includes(req.url)){
+      if(['/api/feishu','/api/positions','/api/research','/api/screen','/api/radar','/api/unlocks','/api/national','/api/pulse'].includes(req.url)){
         if(req.method!=='POST'||req.headers['x-local']!=='1'||req.headers.origin!=='http://'+req.headers.host||req.headers['content-type']!=='application/json')return send({},403);
         let body='';req.setEncoding('utf8');
         for await(const chunk of req){body+=chunk;if(body.length>2048)return send({},413)}
         let input;try{input=JSON.parse(body)}catch{return send({},400)}
+        if(req.url==='/api/pulse'){
+          const snapshot=data;
+          try{
+            await fillPulse(snapshot.date);
+            const result=await pulseSnapshot(snapshot,await localTest(snapshot.date));
+            await publish();
+            return send(result);
+          }catch{return send({problem:'未补齐历史截面，请稍后重试。已下载的交易日会保留。'},503)}
+        }
         if(req.url==='/api/national'){
           try{return send(await refreshNational(input?.force===true))}
           catch{return send({problem:'国家队数据暂不可用，请稍后重试。'},503)}
