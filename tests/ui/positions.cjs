@@ -17,6 +17,9 @@ const {join}=require('node:path');
   });
   await p.route('**/api/positions',async route=>{
     const data=await monitor.request(route.request().postDataJSON());
+    data.checkpoints={day,active:true,live:true,rows:Array.from({length:11},(_,i)=>i===0?
+      {state:'done',summary:'竞价盘口 1 只',at:'09:20:03',lines:['示例 · 买一 10.00 / 卖一 10.01']}:
+      {state:i<3?'missed':'pending'})};
     await route.fulfill({json:data});
   });
   const base='http://127.0.0.1:'+(process.env.PORT||5188);
@@ -29,6 +32,12 @@ const {join}=require('node:path');
     assert.equal(await p.locator('nav a.active').getAttribute('href'),'#holdings');
   }
   await p.reload();await p.locator('#firstPosition').waitFor();
+  assert.equal(await p.locator('#nodeList article').count(),11);
+  assert.equal(await p.locator('#nodeList .next time').innerText(),'09:45');
+  await p.locator('#nodeList summary').click();
+  assert.match(await p.locator('#nodeList details p').innerText(),/买一/);
+  await p.locator('#nodeToggle').click();assert.ok(await p.locator('#nodeList').isHidden());
+  await p.locator('#nodeToggle').click();assert.ok(await p.locator('#nodeList').isVisible());
   await p.locator('nav a[href="#home"]').click();await p.locator('.pick.selected, .plan-empty').waitFor();
   await p.locator('nav a[href="#holdings"]').click();await p.locator('#firstPosition').waitFor();
   const click=s=>p.locator(s).first().click();

@@ -32,7 +32,8 @@ function adjacent(a,b){
   if(a.endsWith('T11:30:00'))return b===a.slice(0,10)+'T13:05:00';
   return Date.parse(b+'Z')-Date.parse(a+'Z')===300000;
 }
-export function indicators(rows,slot){
+export function indicators(rows,slot,lookback=5){
+  if(![2,5].includes(lookback))return null;
   if(!slot||!Array.isArray(rows))return null;
   const bars=rows.map(r=>({time:String(r.day).replace(' ','T'),open:+r.open,close:+r.close,high:+r.high,low:+r.low,volume:+r.volume}))
     .filter(b=>b.time<=slot);
@@ -49,8 +50,8 @@ export function indicators(rows,slot){
   if(prior.time!==days[4]+'T15:00:00')return null;
   const volumes=days.slice(0,5).map(d=>bars.find(b=>b.time===d+slot.slice(10))?.volume);
   if(volumes.some(v=>!(v>0)))return null;
-  const closes=window.map(b=>b.close),recent=window.slice(-6,-1);
-  return {slot,reference:prior.close,close:last.close,volume:last.volume,ratio:last.volume/mean(volumes),
+  const closes=window.map(b=>b.close),recent=window.slice(-lookback-1,-1);
+  return {slot,lookback,reference:prior.close,close:last.close,volume:last.volume,ratio:last.volume/mean(volumes),
     ma20:mean(closes.slice(-20)),change:100*(last.close/closes.at(-2)-1),
     high:Math.max(...recent.map(b=>b.high)),low:Math.min(...recent.map(b=>b.low)),...macd(closes)};
 }
@@ -66,15 +67,15 @@ export function signalForPosition(m,q,allowAdd){
   let kind='',reason='量价与趋势尚未同时确认';
   if(q.side)reason='已触发止盈或止损，优先按原规则提醒';
   else if(breakdown){
-    kind='sell';reason='放量跌破前 5 根低点 '+low.toFixed(2)+'，低于均线，MACD 空头动能增强';
+    kind='sell';reason='放量跌破前 '+(m.lookback||5)+' 根低点 '+low.toFixed(2)+'，低于均线，MACD 空头动能增强';
   }else if(breakout&&allowAdd){
-    kind='add';reason='放量突破前 5 根高点 '+high.toFixed(2)+'，站上均线，MACD 多头动能增强';
+    kind='add';reason='放量突破前 '+(m.lookback||5)+' 根高点 '+high.toFixed(2)+'，站上均线，MACD 多头动能增强';
   }else if(breakout){
     kind='hold';reason='放量突破且 MACD 走强，但大盘暂停开仓或数据待核验，暂不加仓';
   }else if(above&&spread>0&&change<0&&ratio<0.8){
     kind='hold';reason='回调缩量，价格仍在均线上方，MACD 快线仍高于信号线';
   }else if(above&&strong&&change>0&&ratio>=1&&close<=high){
-    kind='hold';reason='量价齐升且 MACD 走强，尚未突破前 5 根高点';
+    kind='hold';reason='量价齐升且 MACD 走强，尚未突破前 '+(m.lookback||5)+' 根高点';
   }
   const cross=spread>0&&previous<=0?'金叉':spread<0&&previous>=0?'死叉':'';
   const detail=[m.slot.slice(11,16)+' 收 '+close.toFixed(2)+'（'+(change>0?'+':'')+change.toFixed(2)+'%）',

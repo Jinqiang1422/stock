@@ -141,5 +141,5 @@ export async function createRadar({storage,market,now=clock,fetchQuotes=quotes,f
     void tick();
     return status();
   }
-  return {request,tick};
+  return {request,tick,watchIds:()=>[...state.ids]};
 }

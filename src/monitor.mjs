@@ -25,21 +25,27 @@ export function reviewDate(bought) {
   for(let i=1;i<holdingDays;i++) date=following(date).toISOString().slice(0,10);
   return date;
 }
-export function parseQuotes(body){
+export function parseQuotes(body, snapshot=false){
   const result=new Map();
   for(const m of body.matchAll(/v_((?:sh|sz|bj)\d{6})="([^"\r\n]+)"/g)){
     const v=m[2].split('~'),raw=v[30],price=Number(v[3]);
-    if(v[2]!==m[1].slice(2)||!(Number(v[6])>0)||!/^\d{14}$/.test(raw)||!Number.isFinite(price)||price<=0||Math.abs(price*100-Math.round(price*100))>1e-6)continue;
+    if(v[2]!==m[1].slice(2)||!/^\d{14}$/.test(raw))continue;
+    // Auction order books may not have a trade yet. They must never reach live stop checks.
+    const auction=snapshot&&raw.slice(8,12)>='0920'&&raw.slice(8,12)<'0925';
+    const index=snapshot&&m[1]==='sh000300';
+    if(!auction&&(!Number.isFinite(price)||price<=0))continue;
+    if(!auction&&!index&&(!(Number(v[6])>0)||Math.abs(price*100-Math.round(price*100))>1e-6))continue;
     const time=raw.replace(/(....)(..)(..)(..)(..)(..)/,'$1-$2-$3T$4:$5:$6');
-    result.set(m[1],{time,price,...(+v[4]>0?{previous:+v[4]}:{}),name:v[1].replace(/[<>\r\n]/g,'').slice(0,20)});
+    const extra=snapshot?{open:+v[5],lots:+v[6],bid:+v[9],ask:+v[19],high:+v[33],low:+v[34]}:{};
+    result.set(m[1],{time,price,...extra,...(+v[4]>0?{previous:+v[4]}:{}),name:v[1].replace(/[<>\r\n]/g,'').slice(0,20)});
   }
   return result;
 }
-export async function quotes(ids){
+export async function quotes(ids,snapshot=false){
   if(!ids.length||ids.some(id=>!/^(sh|sz|bj)\d{6}$/.test(id)))throw Error('股票代码无效');
   const resp=await fetch('https://qt.gtimg.cn/q='+ids.join(','),{signal:AbortSignal.timeout(7000),redirect:'error',cache:'no-store'});
   if(!resp.ok)throw Error('行情源暂不可用');
-  return parseQuotes(new TextDecoder('gb18030').decode(await resp.arrayBuffer()));
+  return parseQuotes(new TextDecoder('gb18030').decode(await resp.arrayBuffer()),snapshot);
 }
 export function evaluate(p,q,now){
   if(!q||!inSession(now)||!inSession(q.time)||!Number.isFinite(q.price)||q.price<=0||q.time.slice(0,10)!==now.slice(0,10)||p.bought>now.slice(0,10))return null;
@@ -275,5 +281,8 @@ export async function createMonitor({storage,notify,bound,stocks,marketDate=()=>
     if(!response.problem&&input.op!=='remove')void tick();
     return response;
   }
-  return {request,tick};
+  function positions(){
+    return list.map(({id,name,bought,cost})=>({id,name,bought,cost}));
+  }
+  return {request,tick,positions};
 }

@@ -349,9 +349,35 @@ async function positionsApi(input){
  if(!resp.ok||result.problem)throw Error(result.problem||'监控服务暂时不可用');
  return result;
 }
+function checkpointPanel(status){
+ const state={off:'休市',pending:'待执行',running:'执行中',done:'已完成',skip:'跳过',partial:'部分数据',retry:'待重试',missing:'缺数据',missed:'已错过'};
+ const next=status?.rows?.findIndex(r=>r.state==='pending')??-1;
+ const label=!online?'离线 · 仅展示时间表':!status?.rows?'未运行':!status.active?'非交易日':status.live?'交易时段 · '+(next>=0?'下一节点 '+db.schedule[next].time:'每 15 秒检查止盈止损'):next>=0?'下一节点 '+db.schedule[next].time:'非交易时段';
+ const list=db.schedule.map(({time,title},i)=>{
+   const r=status?.rows?.[i];
+   const info=r?.lines?.length?`<details data-node="${time}"><summary>${esc(r.summary)} · 展开明细</summary>${r.lines.map(text=>'<p>'+esc(text)+'</p>').join('')}</details>`:esc(r?.summary||'');
+   return `<article class="${r?.state||''} ${i===next?'next':''}"><time>${time}</time><b>${title}</b><span>${r?state[r.state]:'—'}</span><div>${info}${r?.at?'<small>检查时间 '+esc(r.at)+'</small>':''}</div></article>`;
+ }).join('');
+ return `<div class="node-head"><h2>交易日监控时间表</h2><strong>${label}</strong><button class="link" id="nodeToggle" aria-controls="nodeList" aria-expanded="true">收起</button></div>
+ <p>北京时间 · ${esc(status?.day||'交易日')} · 09:30–11:30、13:00–15:00 持续检查止盈与止损</p>
+ ${status?.warning?'<p class="warning">'+esc(status.warning)+'</p>':''}
+ <div id="nodeList"><div class="node-grid">${list}</div><p>竞价和早盘跟踪持仓、自动盯盘及有效精选。三次买入评估仅核对前日精选，尾盘观察不替代正式选股。结果仅本机可见，不自动下单。</p></div>`;
+}
+function showCheckpoints(status){
+ const panel=$('#checkpoints');if(!panel)return;
+ const key=JSON.stringify([status?.day,status?.rows,status?.live,status?.warning]);
+ if(panel.renderKey===key)return;
+ const open=new Set([...panel.querySelectorAll('details[open]')].map(e=>e.dataset.node));
+ panel.innerHTML=checkpointPanel(status);panel.renderKey=key;
+ const toggle=$('#nodeToggle'),list=$('#nodeList');
+ function expand(on){list.hidden=!on;toggle.textContent=on?'收起':'展开';toggle.setAttribute('aria-expanded',String(on))}
+ expand(load('nodeExpanded',true));toggle.onclick=()=>{store('nodeExpanded',list.hidden);expand(list.hidden)};
+ for(const e of panel.querySelectorAll('details'))e.open=open.has(e.dataset.node);
+}
 function holdings(){
  $('#stale').innerHTML='';
- $('#content').innerHTML=`<div class="heading"><div class="line"><h1>持仓监控</h1><span class="date">本机服务</span></div><button id="newPosition" class="primary" disabled>${ico('plus',17)} 登记买入</button></div><section id="portfolio" aria-live="polite"></section>`;
+ $('#content').innerHTML=`<div class="heading"><div class="line"><h1>持仓监控</h1><span class="date">本机服务</span></div><button id="newPosition" class="primary" disabled>${ico('plus',17)} 登记买入</button></div><section class="surface checkpoints" id="checkpoints"></section><section id="portfolio" aria-live="polite"></section>`;
+ showCheckpoints();
  if(!online){$('#portfolio').innerHTML='<div class="surface empty">离线快照不含持仓信息。请双击「启动看板.cmd」使用盘中监控。</div>';return}
  $('#newPosition').onclick=()=>editPosition();refreshPositions();
 }
@@ -360,11 +386,11 @@ async function refreshPositions(){
  try{
   const data=await positionsApi({op:'status'});
   if(!area.isConnected||positionsVersion!==version)return;
-  portfolio=data;paintPositions();
+  portfolio=data;showCheckpoints(data.checkpoints);paintPositions();
   if(data.rows.length&&(!unlockData||Date.now()>=unlockExpiry||unlockData.start!==cnClock().slice(0,10)))void loadUnlocks().then(()=>{
     if(view==='holdings'&&area.isConnected&&version===positionsVersion)paintPositions();
   });
- }catch(e){if(area.isConnected&&positionsVersion===version){$('#newPosition').disabled=true;area.innerHTML=`<div class="warning">${esc(e.message==='Failed to fetch'?'未连接到监控服务，请重新启动看板。':e.message)}</div>`}}
+ }catch(e){if(area.isConnected&&positionsVersion===version){showCheckpoints({warning:'连接中断，无法确认节点状态。'});$('#newPosition').disabled=true;area.innerHTML=`<div class="warning">${esc(e.message==='Failed to fetch'?'未连接到监控服务，请重新启动看板。':e.message)}</div>`}}
 }
 const moneyFormat=new Intl.NumberFormat('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2});
 const cashText=n=>Number.isFinite(n)?moneyFormat.format(n):'—';
