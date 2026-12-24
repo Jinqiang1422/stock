@@ -3,6 +3,7 @@ const assert=require('node:assert/strict');
 const {join}=require('node:path');
 (async()=>{
  const {createMonitor}=await import('../../src/monitor.mjs');
+ const {analyzePortfolio}=await import('../../src/portfolio.mjs');
  const b=await chromium.launch({channel:'msedge',headless:true});
  try{
   const p=await b.newPage({viewport:{width:1280,height:900}});
@@ -17,6 +18,7 @@ const {join}=require('node:path');
   });
   await p.route('**/api/positions',async route=>{
     const data=await monitor.request(route.request().postDataJSON());
+    if(data.rows)data.review=analyzePortfolio(data,{day,previousDate:'2026-12-15',previous:new Map([['600000',12]]),sectorDate:day,sectors:new Map([['600000','银行']])});
     data.checkpoints={day,active:true,live:true,rows:Array.from({length:11},(_,i)=>i===0?
       {state:'done',summary:'竞价盘口 1 只',at:'09:20:03',lines:['示例 · 买一 10.00 / 卖一 10.01']}:
       {state:i<3?'missed':'pending'})};
@@ -32,6 +34,8 @@ const {join}=require('node:path');
     assert.equal(await p.locator('nav a.active').getAttribute('href'),'#holdings');
   }
   await p.reload();await p.locator('#firstPosition').waitFor();
+  assert.ok(await p.locator('#nodeList').isHidden());
+  await p.locator('#nodeToggle').click();
   assert.equal(await p.locator('#nodeList article').count(),11);
   assert.equal(await p.locator('#nodeList .next time').innerText(),'09:45');
   await p.locator('#nodeList summary').click();
@@ -58,6 +62,12 @@ const {join}=require('node:path');
   assert.match(await p.innerText('#posError'),/可卖/);
   await submit('13','50',day,'3');
   await totals(['1,950.00','+292.50','+94.50','+387.00']);
+  await click('[data-pr="day"]');
+  assert.match(await p.innerText('#prDetails'),/197[.]00/);
+  await click('[data-pr="risk"]');await click('[data-shock="5"]');
+  assert.match(await p.innerText('#prDetails'),/-97.50 元/);
+  await click('[data-pr="rounds"]');assert.match(await p.innerText('#prDetails'),/清仓后/);
+  await click('[data-pr="day"]');
   await p.selectOption('#tradeFilter',id);
   await p.locator('.ledger .tradeHint').waitFor();
   for(const width of [1280,1080,960,850,780,390,360]){
@@ -72,9 +82,13 @@ const {join}=require('node:path');
   await click('[data-sell]');await submit('9','150',day,'5');
   await p.locator('#firstPosition').waitFor();
   await p.reload();await totals(['0.00','0.00','-268.00','-268.00']);
+  await click('[data-pr="rounds"]');await click('[data-rounds="0"]');
+  assert.match(await p.innerText('#prDetails'),/1 轮 · 0 盈 [/] 1 亏/);
+  assert.match(await p.innerText('#prDetails'),/-268.00/);
   assert.equal(await p.locator('[data-void]').count(),4);
   p.on('dialog',dialog=>dialog.accept());await click('[data-void]');
   await totals(['1,950.00','+292.50','+44.50','+337.00']);
+  assert.match(await p.innerText('#prDetails'),/清仓后/);
   monitor=await createMonitor({storage:{load:async()=>[{id,cost:10,name:stock.name,bought:'2026-12-14'}],save:async()=>{}},
       stocks:()=>[stock],marketDate:()=>day,now:()=>day+'T18:00:00',bound:async()=>true});
   await p.reload();await totals(['—','—','0.00','—']);

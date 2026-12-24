@@ -123,7 +123,7 @@ export async function createMonitor({storage,notify,bound,stocks,marketDate=()=>
       const q=evaluate(p,observed.get(p.id),stamp);
       return {...p,...levels(p.cost),review:reviewDate(p.bought),quote:q,technical:technical(p,q,stamp),reference:reference(observed.get(p.id),breakEnd(stamp),stamp)};
     });
-    return {active:inSession(stamp),bound:enabled,lastCheck,warning,revision,technicalEnabled:!!getBars,
+    return {asOf:stamp.slice(0,19),active:inSession(stamp),bound:enabled,lastCheck,warning,revision,technicalEnabled:!!getBars,
       ...valuePortfolio(rows,book,stocks(),marketDate(),stamp.slice(0,10))};
   }
   async function poll(){

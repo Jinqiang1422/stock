@@ -33,11 +33,14 @@ function top(title,sub,actions=''){
 function render(){
   renderedAt=cnClock().slice(0,10)+'-'+old();
   const requested=location.hash.slice(1)||new URLSearchParams(location.search).get('view');
-  if(requested==='unlocks')labTab='unlocks';
-  else if(requested==='lab'&&labTab==='unlocks')labTab='research';
-  view=requested==='positions'?'holdings':requested==='unlocks'?'lab':['watch','test','holdings','lab','national','pulse'].includes(requested)?requested:'home';
-  all('nav a').forEach(a=>a.classList.toggle('active',a.hash==='#'+view));
+  const page=selectPage(requested);
+  labTab=page==='lab'?'research':page;
+  view=['lab','unlocks','ai','screen','radar'].includes(page)?'lab':page;
   $('#stale').innerHTML=old()?`<p class="warning">当前为 ${db.date} 历史快照，参考价已过期。${online?'请刷新行情获取新分析。':'请运行启动脚本更新行情。'}</p>`:'';
+  $('#market').hidden=!['home','pulse'].includes(view);
+  if(view==='stage'){stagePage();return}
+  if(view==='sequoia'){sequoiaPage();return}
+  if(view==='flow'){flowPage();return}
   if(view==='pulse'){pulsePage();return}
   if(view==='national'){nationalPage();return}
   if(view==='lab'){lab();return}
@@ -46,12 +49,13 @@ function render(){
 }
 function home(){
  const label=old()?'历史精选':iso===cnClock().slice(0,10)?'今日精选':iso===new Date(Date.now()+115200000).toISOString().slice(0,10)?'明日精选':'下个交易日精选';
- $('#content').innerHTML=top(label,(iso>'2026-12-31'?'预计 ':'')+targetText)+strategyBanner()+pulseBrief()+policyPanel(db.strategy)+`<div class="picks">${db.picks.map((id,i)=>{
+ $('#content').innerHTML=top(label,(iso>'2026-12-31'?'预计 ':'')+targetText)+homeOverview()+`<div class="picks" ${selected?'':'hidden'}>${db.picks.map((id,i)=>{
  const s=lookup[id],a=db.analysis[id];
  return `<article class="surface pick ${selected===id?'selected':''}" data-id="${id}"><button class="card-hit" data-action="select" data-id="${id}" aria-label="查看${name(id)}分析" aria-pressed="${selected===id}"></button><div class="line titleline"><span class="badge b${i}">0${i+1}</span><h2>${name(id)}</h2>${fullCode(id)}${star(id)}</div>
  <div class="entry"><div><div class="muted">参考买入价</div><strong><small>¥</small>${fix(a.buy)}</strong></div><div class="mini" title="近 30 个交易日收盘价">${spark(db.history[id].slice(-30).map(b=>b[2]),'st'+i,true)}</div></div>
- <div class="bottom"><div>收盘价 <b>${fix(s.close)}</b> <span class="${color(s.pct)}">${pct(s.pct)}</span></div><div>综合评分 <b class="blue">${fix(a.score,1)}</b></div></div></article>`}).join('')}</div><div id="analysis"></div>`;
- if(selected)detail();else $('#analysis').innerHTML=emptyPlan();
+ <div class="bottom"><div>收盘价 <b>${fix(s.close)}</b> <span class="${color(s.pct)}">${pct(s.pct)}</span></div><div>综合评分 <b class="blue">${fix(a.score,1)}</b></div></div></article>`}).join('')}</div><div id="analysis"></div><section id="shortcuts" aria-label="常用工具"></section><details class="surface homeMore"><summary>市场环境与选股依据</summary><div>${strategyBanner()}${pulseBrief()}${policyPanel(db.strategy)}</div></details>`;
+ renderShortcuts();
+ if(selected)detail();
 }
 function chartBox(id){return `<div class="surface chartbox"><div class="line chartHead"><h2>${name(id)}</h2>${fullCode(id)}<div class="ranges">${[20,60,120].map(n=>`<button data-id="${n}" data-action="period" class="${period===n?'active':''}">${n}日</button>`).join('')}</div><button class="iconbtn expand" data-action="expand" aria-label="放大行情图" title="放大行情图">${ico('expand',17)}</button></div><div class="legend"></div><div class="plot" data-stock="${id}"></div></div>`}
 function detail(){
@@ -109,13 +113,6 @@ function strategyBanner(){
     <div><span>沪深 300 近 5 日</span><strong class="${color(r.week)}">${pct(r.week)}</strong></div>
     <div><span>新仓组合上限</span><strong>${r.cap}%</strong></div>
  </section>`;
-}
-function emptyPlan(){
- const r=db.strategy;
- const reason=r.problem || r.reasons.join('，') || '没有股票通过全部选股条件';
- return `<section class="surface plan-empty"><h2>本期暂停新增仓位</h2><p>${esc(reason)}。</p>
- ${r.problem?'':`<p>估值样本 ${r.total} 只，价格与财报合格 ${r.quality} 只，行业合格 ${r.sectorPass} 只。${r.cap?`评分合格 ${r.ranked} 只，公告风险 ${r.alerts} 只，待核验 ${r.unknown} 只。`:'大盘条件未通过，跳过个股排名。'}</p>`}
- <a class="link" href="#test">查看组合回测 ${ico('arrow',15)}</a></section>`;
 }
 const exitName={profit:'止盈',loss:'止损',timeout:'到期'};
 function equityChart(curve){
@@ -250,7 +247,7 @@ function search(){
 }
 query.onfocus=query.oninput=search;
 query.onkeydown=e=>{if(e.key==='Enter')results.querySelector('[data-action="stock"]')?.click();if(e.key==='Escape'){results.hidden=true;query.blur()}};
-document.addEventListener('keydown',e=>{if(e.key==='/'&&!$('#modal').open&&e.target!==query){e.preventDefault();query.focus()}});
+document.addEventListener('keydown',e=>{if(e.key==='/'&&!$('#modal').open&&!e.target.closest('input,textarea,select,[contenteditable]')&&!e.ctrlKey&&!e.metaKey&&!e.altKey){e.preventDefault();query.focus()}});
 async function update(){
  if(updating)return;
  if(!online){dialog('更新行情','<div class="doc"><p>当前是离线快照。双击项目文件夹内的「启动看板.cmd」，即可打开支持联网更新的版本。</p></div>');return}
@@ -262,6 +259,7 @@ async function update(){
  finally{updating=false;if($('.refresh'))$('.refresh').disabled=false}
 }
 document.addEventListener('click',e=>{
+ if(!e.target.closest('#mainNav summary'))closeMenus();
  if(!e.target.closest('#search'))results.hidden=true;
  const btn=e.target.closest('[data-action]');if(!btn)return;
  const id=btn.dataset.id;
@@ -371,7 +369,7 @@ function showCheckpoints(status){
  panel.innerHTML=checkpointPanel(status);panel.renderKey=key;
  const toggle=$('#nodeToggle'),list=$('#nodeList');
  function expand(on){list.hidden=!on;toggle.textContent=on?'收起':'展开';toggle.setAttribute('aria-expanded',String(on))}
- expand(load('nodeExpanded',true));toggle.onclick=()=>{store('nodeExpanded',list.hidden);expand(list.hidden)};
+ expand(load('nodeExpanded',false));toggle.onclick=()=>{store('nodeExpanded',list.hidden);expand(list.hidden)};
  for(const e of panel.querySelectorAll('details'))e.open=open.has(e.dataset.node);
 }
 function holdings(){
@@ -446,6 +444,52 @@ function signalPanel(rows,active,mark){
  ${notes||'<p class="tradeHint">交易时段内自动检查，上午 09:35、下午 13:05 起使用本时段已收完的 K 线。</p>'}
  <p class="tradeHint">${active?'成交量与前 5 个交易日同一时段比较。':''}卖出、持有、继续买入分别按每股每日一次推送。大盘暂停开仓时不提示加仓。</p></section>`;
 }
+let reviewTab='',shock=3,roundWindow=20;
+const weightText=n=>Number.isFinite(n)?fix(n,1)+'%':'—';
+function reviewLines(r){
+ const missing=r.lines.filter(x=>x.reason).length;
+ return `<p>按当日贡献从低到高排列 · 前收盘日 ${r.previousDate||'暂缺'} · 已扣已录税费${missing?' · '+missing+' 只数据不全，暂不合计':''}</p>
+ <div class="prLine prHead"><span>股票 / 市值占比</span><span>当日贡献（元）</span><span>距止损线</span><span>到线回撤（元）</span></div>
+ ${r.lines.map(x=>`<div class="prLine"><span><b>${esc(x.name)}</b><small>${x.closed?'当日清仓':weightText(x.weight)+' · '+esc(x.sector||'行业未知')}${x.locked?' · 锁定 '+x.locked+' 股':''}</small></span>
+ <span class="${color(x.pnl)}">${profitText(x.pnl)}${x.reason?'<small>'+esc(x.reason)+'</small>':''}</span>
+ <span>${x.distance==null?'—':weightText(Math.max(0,x.distance))}${x.status?'<small class="'+(x.distance<=0?'down':'up')+'">'+x.status+'</small>':''}</span>
+ <span>${cashText(x.toStop)}</span></div>`).join('')||'<p>当天无持仓或成交。</p>'}
+ <p>当日贡献 = 现市值 − 前收盘持股市值 + 卖出额 − 买入额 − 当日税费。未计分红送转。到线回撤按现价跌至原止损线估算，已达线的部分记 0，仍可能继续亏损。未考虑跳空、滑点与卖出限制。</p>`;
+}
+function reviewGroups(r){
+ if(!r.groups.length)return '<p>需要完整的同日持仓市值才能计算集中度。</p>';
+ return `<div class="prControl"><span>单个行业下跌，其他持仓不变</span>${[1,3,5,10].map(n=>`<button data-shock="${n}" aria-pressed="${n===shock}">−${n}%</button>`).join('')}</div>
+ ${r.groups.map(g=>`<div class="prGroup"><span><b>${esc(g.name||'行业未知')}</b><small>${esc(g.names.join('、'))}</small></span><span><b>${weightText(g.weight)}</b><i><em style="width:${g.weight}%"></em></i></span><span class="down">${g.name?profitText(-Math.round(g.value*shock)/100)+' 元':'—'}</span></div>`).join('')}
+ <p>行业取自 ${r.sectorDate} 东方财富本地快照。占比按持股市值计算，不含现金。逐行模拟该行业单独下跌的影响，未知行业不做推算。</p>`;
+}
+function reviewRounds(all){
+ if(!all.length)return '<p>清仓后会在这里显示完整买卖记录。分批卖出计入同一轮。</p>';
+ const rounds=all.slice(0,roundWindow||all.length),wins=rounds.filter(t=>t.profit>0),losses=rounds.filter(t=>t.profit<0);
+ const total=items=>items.reduce((s,t)=>s+Math.round(t.profit*100),0)/100;
+ const gain=total(wins),loss=-total(losses);
+ return `<div class="prControl">${[20,50,0].map(n=>`<button data-rounds="${n}" aria-pressed="${n===roundWindow}">${n?'近 '+n+' 轮':'全部'}</button>`).join('')}</div>
+ <p>${rounds.length} 轮 · ${wins.length} 盈 / ${losses.length} 亏 / ${rounds.length-wins.length-losses.length} 平 · 胜率 ${weightText(wins.length*100/rounds.length)} · 平均盈亏比 ${gain&&loss?fix(gain/wins.length/(loss/losses.length)):'—'} · 净盈亏 <b class="${color(total(rounds))}">${profitText(total(rounds))} 元</b></p>
+ <div class="prRounds">${rounds.map(t=>`<div class="prGroup"><span><b>${esc(t.name)}</b><small>${t.opening?'期初 · ':''}${t.start} 至 ${t.end}</small></span><span>${t.count} 笔<small>费用 ${cashText(t.fees)}</small></span><span class="${color(t.profit)}">${profitText(t.profit)} 元</span></div>`).join('')}</div>
+ <p>从建仓到清仓算一轮，未清仓的部分卖出不计入。期初按补录成本起算。胜率含持平轮次，平均盈亏比为平均盈利除以平均亏损绝对值，样本缺一侧时留空。</p>`;
+}
+function portfolioPanel({review:r,reviewError}){
+ if(!r)return reviewError?'<p class="warning">'+esc(reviewError)+'</p>':'';
+ if(!r.lines.length&&!r.rounds.length)return '';
+ const open=r.lines.filter(x=>!x.closed),leaders=open.filter(x=>x.weight>0).sort((a,b)=>b.weight-a.weight);
+ const breached=open.filter(x=>x.distance!=null&&x.distance<=0).length;
+ const incomplete=r.lines.filter(x=>x.reason).length;
+ const largestSector=r.groups.find(g=>g.name);
+ const panes={day:'盈亏明细',risk:'行业压力测试',rounds:'清仓复盘'};
+ const content=reviewTab==='day'?reviewLines(r):reviewTab==='risk'?reviewGroups(r):reviewTab==='rounds'?reviewRounds(r.rounds):'';
+ return `<section class="surface prPanel" id="portfolioReview"><div class="prTop"><h2>持仓复盘</h2><span>${r.day} · 按持股市值计算</span>${breached?'<strong class="down">'+breached+' 只已到止损线</strong>':''}</div>
+ <div class="prStats"><div>当日盈亏（元）<b class="${color(r.daily)}">${profitText(r.daily)}</b></div>
+ <div>最大持仓${leaders.length?' · '+esc(leaders[0].name):''}<b>${weightText(leaders[0]?.weight)}</b></div>
+ ${open.length>3?'<div>前三只合计占比<b>'+weightText(r.topWeight)+'</b></div>':'<div>最大已知行业'+(largestSector?' · '+esc(largestSector.name):'')+'<b>'+weightText(largestSector?.weight)+'</b></div>'}
+ <div>到止损线回撤（元）<b>${open.length?cashText(r.toStop):'—'}</b></div></div>
+ ${incomplete?'<p class="prNote">'+incomplete+' 只股票缺少当日计算数据，盈亏合计暂缺。展开盈亏明细查看原因。</p>':''}
+ <div class="prControl">${Object.entries(panes).map(([k,v])=>`<button data-pr="${k}" aria-expanded="${reviewTab===k}" aria-controls="prDetails">${v} ${reviewTab===k?'−':'+'}</button>`).join('')}</div>
+ <div id="prDetails" ${content?'':'hidden'}>${content}</div></section>`;
+}
 function paintPositions(){
  const {active,bound,rows,lastCheck,warning,trades,summary:s,revision}=portfolio;
  const area=$('#portfolio');if(!area)return;
@@ -459,6 +503,7 @@ function paintPositions(){
  <div class="monitorLine"><span>${ico('chart',17)} ${status}${active&&lastCheck?' · '+esc(lastCheck.slice(11)):''}</span><span>每 15 秒检查 · 止盈 +10% / 止损 −5%</span><button class="link" data-action="feishu">飞书${bound?'已绑定':'未绑定'} ${ico('arrow',14)}</button></div></section>
  ${s.missing||s.unpriced?`<p class="warning">${s.missing?s.missing+' 只原持仓待补录股数。':''}${s.unpriced?s.unpriced+' 只持仓暂无有效估值。':''}市值、浮动盈亏和总盈亏待数据齐全后显示。</p>`:''}
  ${!bound?'<p class="warning">飞书尚未绑定，无法发送持仓提醒。</p>':''}${warning&&active?`<p class="warning">${esc(warning)}</p>`:''}
+ ${portfolioPanel(portfolio)}
  <div class="surface list positionList"><div class="listhead"><h2>我的持仓 <span class="muted">${rows.length} 只</span></h2><span class="muted">手动记账 · 单位为元、股</span></div>
  ${!rows.length?`<div class="empty"><span class="signal blue">${ico('target',32)}</span><h2>${trades.length?'当前已清仓':'还没有登记持仓'}</h2><p>按已成交的价格和股数记账，自动计算成本、盈亏与提醒价。</p><button class="primary" id="firstPosition">登记买入</button></div>`:`<div class="scroll"><table><thead><tr><th>股票 / 最近买入</th><th>持有 / 可卖</th><th>每股成本</th><th>现价 / 市值</th><th>浮动盈亏</th><th>已实现盈亏</th><th>止盈 / 止损</th><th>操作</th></tr></thead><tbody>${rows.map(holdingRow).join('')}</tbody></table></div>`}</div>
  ${signalPanel(rows,active,mark)}
@@ -472,9 +517,20 @@ function paintPositions(){
  <p>交易记录加密保存在本机。不会向券商下单，飞书提醒不包含股数或交易明细。</p></div>`;
  if(area.innerHTML!==markup){
    const scrolls=[...area.querySelectorAll('.scroll')].map(el=>el.scrollLeft);
+   const roundScroll=area.querySelector('.prRounds')?.scrollTop||0;
    area.innerHTML=markup;
+   if(area.querySelector('.prRounds'))area.querySelector('.prRounds').scrollTop=roundScroll;
    area.querySelectorAll('.scroll').forEach((el,i)=>el.scrollLeft=scrolls[i]||0);
  }
+ for(const button of area.querySelectorAll('.prControl button'))button.onclick=()=>{
+   const {pr,shock:drop,rounds}=button.dataset;
+   if(pr)reviewTab=reviewTab===pr?'':pr;
+   if(drop)shock=Number(drop);
+   if(rounds)roundWindow=Number(rounds);
+   paintPositions();
+   const selector=pr?'[data-pr="'+pr+'"]':drop?'[data-shock="'+drop+'"]':'[data-rounds="'+rounds+'"]';
+   area.querySelector(selector)?.focus({preventScroll:true});
+ };
  if($('#firstPosition'))$('#firstPosition').onclick=()=>editPosition();
  if($('#tradeFilter'))$('#tradeFilter').onchange=e=>{tradeFilter=e.target.value;tradeLimit=20;paintPositions()};
  if($('#moreTrades'))$('#moreTrades').onclick=()=>{tradeLimit+=20;paintPositions()};
@@ -559,7 +615,7 @@ function study(id){
   if(!lookup[id])return;
   if($('#modal').open)$('#modal').close();
   studyId=id;labTab='research';
-  if(view==='lab'&&location.hash!=='#unlocks'){lab();scrollTo(0,0)}else location.hash='lab';
+  if(view==='lab'&&location.hash==='#lab'){lab();scrollTo(0,0)}else location.hash='lab';
 }
 function monitorButton(id){
   const on=radarState?.rows.some(row=>row.id===id);
@@ -641,11 +697,10 @@ async function unlockCalendar(seq){
 }
 function lab(){
   const seq=++labSequence;
-  $('#content').innerHTML=top('投研选股',db.date)+`<section class="surface list lab">
-    <div class="tabs">${[['research','个股投研'],['radar','自动盯盘'],['screen','量化选股'],['unlocks','解禁日历']].map(([key,title])=>`<button data-lab="${key}" class="${key===labTab?'active':''}">${title}</button>`).join('')}</div>
-    <div id="labBody"></div></section>`;
+  $('#content').innerHTML=top(pages[labTab==='research'?'lab':labTab][0],'')+'<section class="surface list lab"><div id="labBody"></div></section>';
   if(!online){$('#labBody').innerHTML='<p class="lab-note">双击「启动看板.cmd」使用联网投研、盯盘和筛选。</p>';return}
   if(labTab==='unlocks')return unlockCalendar(seq);
+  if(labTab==='ai')return aiResearch(seq);
   if(labTab==='screen')return screening();
   if(labTab==='radar'){
     $('#labBody').innerHTML=`<div class="lab-row">${stockForm('加入盯盘')}<form class="lab-form" id="thresholdForm"><label>涨跌幅 ± <input aria-label="提醒涨跌幅" type="number" min="0.1" max="30" step="0.1" required> %</label><button class="link">保存</button></form></div><div id="radarRows" aria-live="polite">正在读取监控状态…</div>`;
@@ -655,8 +710,9 @@ function lab(){
     void pollRadar();return;
   }
   const id=studyId;
-  $('#labBody').innerHTML=`<div class="lab-row">${stockForm('查询')}<div class="lab-shortcuts">${[...new Set([...saved,...(radarState?.rows||[]).map(r=>r.id),...db.picks])].filter(k=>lookup[k]&&k!==id).slice(0,4).map(k=>`<button class="link" data-action="study" data-id="${k}">${name(k)}</button>`).join('')}</div></div><div id="studyResult" aria-live="polite" class="lab-note">正在读取 ${labelStock(id)} 的财报、行情与公告…</div>`;
+  $('#labBody').innerHTML=`<div class="lab-row">${stockForm('查询')}<div class="lab-shortcuts">${[...new Set([...saved,...(radarState?.rows||[]).map(r=>r.id),...db.picks])].filter(k=>lookup[k]&&k!==id).slice(0,4).map(k=>`<button class="link" data-action="study" data-id="${k}">${name(k)}</button>`).join('')}</div></div><div id="studyEvidence">${evidenceSlot(id)}</div><div id="studyResult" aria-live="polite" class="lab-note">正在读取 ${labelStock(id)} 的财报、行情与公告…</div>`;
   bindSymbol(study);
+  void attachEvidence($('#studyEvidence'));
   void loadUnlocks().then(()=>{
     if(seq===labSequence&&$('#studyUnlocks'))$('#studyUnlocks').innerHTML=unlockSummary([id]);
   });
@@ -750,7 +806,7 @@ async function changeRadar(input){
     const unread=event&&load('lastAlert','')!==event.id+event.key;
     const displaying=view==='lab'&&labTab==='radar'&&!document.hidden;
     if(unread&&displaying)store('lastAlert',event.id+event.key);
-    $('nav a[href="#lab"]').classList.toggle('unread',!!unread&&!displaying);
+    all('#mainNav a[href="#radar"],#mainNav [data-group="research"] summary').forEach(el=>el.classList.toggle('unread',!!unread&&!displaying));
   }catch(error){
     if(input.op!=='status')notice(error.message);
     if($('#radarRows'))$('#radarRows').textContent=error.message;
@@ -759,13 +815,7 @@ async function changeRadar(input){
 let radarInitialized=false;
 const pollRadar=()=>changeRadar({op:'status'});
 document.addEventListener('click',e=>{
-  const tab=e.target.closest('[data-lab]'),button=e.target.closest('[data-monitor]');
-  if(tab){
-    labTab=tab.dataset.lab;
-    if(labTab==='unlocks'&&location.hash!=='#unlocks')location.hash='unlocks';
-    else if(labTab!=='unlocks'&&location.hash==='#unlocks')location.hash='lab';
-    else lab();
-  }
+  const button=e.target.closest('[data-monitor]');
   if(button)void changeRadar({op:button.dataset.op,id:button.dataset.monitor});
 });
 if(online){void pollRadar();setInterval(pollRadar,30000)}

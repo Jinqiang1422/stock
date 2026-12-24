@@ -1,10 +1,17 @@
 import http from 'node:http';
+import {pageCache,acceptsGzip} from './src/snapshots.mjs';
+import {createFlowMonitor} from './src/flow.mjs';
+import {createSequoia} from './src/sequoia.mjs';
 import {createCheckpoints,schedule} from './src/checkpoints.mjs';
 import {pulseSnapshot,fillPulse} from './src/pulse-store.mjs';
 import { createRadar } from './src/radar.mjs';
 import { research, screen, universe } from './src/research.mjs';
+import {aiScreen} from './src/ai-screen.mjs';
+import {evidence} from './src/evidence.mjs';
+import {createAistock} from './src/aistock4a.mjs';
 import {following} from './src/calendar.mjs';
 import {createMonitor} from './src/monitor.mjs';
+import {portfolioReview} from './src/portfolio.mjs';
 import {fiveMinuteBars} from './src/signals.mjs';
 import {nationalSnapshot,updateNational} from './src/national.mjs';
 import {createUnlocks} from './src/unlocks.mjs';
@@ -25,20 +32,23 @@ async function localTest(date){
   const test=await raw('data/backtest.json').then(JSON.parse).catch(()=>null);
   return test?.end<=date&&[2,3].includes(test.version)?test:null;
 }
-async function document(){
-  const [html,css,js,nationalJs,pulseJs]=await Promise.all(['index.html','style.css','app.js','national.js','pulse.js'].map(f=>raw('public/'+f)));
-  const snapshot=data,backtest=await localTest(snapshot.date);
+const assets=['index.html','style.css','app.js','national.js','pulse.js','flow.js','sequoia.js','ai-screen.js','aistock4a.js','navigation.js'].map(f=>'public/'+f);
+const pageFor=pageCache([...assets,'data/backtest.json','data/national.json'].map(pathTo),document);
+async function document(snapshot){
+  const [html,css,js,nationalJs,pulseJs,flowJs,sequoiaJs,aiJs,stageJs,navJs]=await Promise.all(assets.map(raw));
+  const backtest=await localTest(snapshot.date);
   const national=await nationalSnapshot();
   const page=publicData(snapshot);
   page.pulse=await pulseSnapshot(snapshot,backtest);
   if(national?.asOf<=snapshot.date)page.national=national;
   if (backtest) page.backtest=backtest;
-  return html.replace('/*CSS*/',()=>css).replace('/*DATA*/',()=>JSON.stringify(page).replaceAll('<','\\u003c')).replace('/*NATIONAL*/',()=>nationalJs).replace('/*PULSE*/',()=>pulseJs).replace('/*JS*/',()=>js);
+  return html.replace('/*CSS*/',()=>css).replace('/*DATA*/',()=>JSON.stringify(page).replaceAll('<','\\u003c')).replace('/*NATIONAL*/',()=>nationalJs).replace('/*PULSE*/',()=>pulseJs).replace('/*FLOW*/',()=>flowJs).replace('/*JS*/',()=>[sequoiaJs,aiJs,stageJs,navJs,js].join('\n'));
 }
 let publishing=Promise.resolve();
 function publish(){
   publishing=publishing.catch(()=>{}).then(async()=>{
-    await writeFile(pathTo('data/index.tmp'),await document());
+    const {html}=await pageFor(data,true);
+    await writeFile(pathTo('data/index.tmp'),html);
     await rename(pathTo('data/index.tmp'),pathTo('index.html'));
   });
   return publishing;
@@ -59,7 +69,9 @@ async function check(){
 await publish();
 if(!process.argv.includes('--build')){
   const preview = process.argv.includes('--preview');
+  const flow=preview?null:await createFlowMonitor({stocks:()=>data.stocks,universeDate:()=>data.date});
   const push = preview ? async () => false : await makePush();
+  const sequoia=await createSequoia({preview,send:text=>push(data,'holdings',{text})}).catch(()=>null);
   const radar = await createRadar({
     storage:preview ? {load:async()=>null,save:async()=>{}} : encryptedStore(pathTo('data/radar.local')),
     market:()=>data
@@ -71,6 +83,7 @@ if(!process.argv.includes('--build')){
     marketDate:()=>data.date,getBars:fiveMinuteBars,marketCap:()=>data.strategy.cap,
     notify:text=>push(data,'holdings',{text}),bound:()=>push(data,'bound'),stocks:()=>data.stocks
   }).catch(()=>null);
+  const aistock=createAistock({market:()=>data,positions:()=>monitor?.positions(),preview});
   const deliver=()=>push(data).catch(()=>console.warn('飞书推送状态保存失败，请打开推送设置核对。'));
   const checkpoints=preview?null:await createCheckpoints({
     storage:encryptedStore(pathTo('data/checkpoints.local')),market:()=>data,
@@ -92,13 +105,40 @@ if(!process.argv.includes('--build')){
       // Page bookmarks can carry query parameters; keep API matching strict.
       const pagePath=req.url.split('?',1)[0];
       if(req.method==='GET'&&['/','/index.html'].includes(pagePath)){
-        res.setHeader('Content-Type','text/html; charset=UTF-8');res.end(await document());return;
+        const page=await pageFor(data);
+        const compressed=acceptsGzip(req.headers['accept-encoding']);
+        res.setHeader('Content-Type','text/html; charset=UTF-8');
+        res.setHeader('Vary','Accept-Encoding');
+        if(compressed)res.setHeader('Content-Encoding','gzip');
+        res.end(compressed?page.gzip:page.html);return;
       }
-      if(['/api/feishu','/api/positions','/api/research','/api/screen','/api/radar','/api/unlocks','/api/national','/api/pulse'].includes(req.url)){
+      if(['/api/evidence','/api/aistock4a','/api/sequoia','/api/feishu','/api/positions','/api/research','/api/screen','/api/ai-screen','/api/radar','/api/unlocks','/api/national','/api/pulse'].includes(req.url)){
         if(req.method!=='POST'||req.headers['x-local']!=='1'||req.headers.origin!=='http://'+req.headers.host||req.headers['content-type']!=='application/json')return send({},403);
         let body='';req.setEncoding('utf8');
-        for await(const chunk of req){body+=chunk;if(body.length>2048)return send({},413)}
+        for await(const chunk of req){body+=chunk;if(body.length>(req.url==='/api/aistock4a'?96000:2048))return send({},413)}
         let input;try{input=JSON.parse(body)}catch{return send({},400)}
+        if(req.url==='/api/evidence'){
+          const snapshot=data;
+          if(input?.date!==snapshot.date)return send({problem:'收盘数据已更新，请刷新页面。'},409);
+          if(!Array.isArray(input.ids)||!input.ids.length||input.ids.length>60||
+             input.ids.some(id=>!snapshot.stocks.some(s=>s.id===id)))return send({},400);
+          const [stage,sx]=await Promise.all([
+            aistock({op:'summary'}).catch(()=>null),
+            sequoia?.request({op:'status'}).catch(()=>null)
+          ]);
+          if(snapshot!==data)return send({problem:'收盘数据已更新，请刷新页面。'},409);
+          return send(evidence(snapshot.date,new Set(input.ids),{stage,sx,flow:flow?.status()}));
+        }
+        if(req.url==='/api/aistock4a'){
+          if(!['status','refresh'].includes(input?.op))return send({},400);
+          try{return send(await aistock(input))}
+          catch(e){return send({problem:input.op==='refresh'?e.message:'阶段快照读取失败，请稍后重试。'},503)}
+        }
+        if(req.url==='/api/sequoia'){
+          if(!sequoia)return send({problem:'本机扫描记录无法读取，请检查 data/sequoia/state.json'},503);
+          try{return send(await sequoia.request(input))}
+          catch(e){return send({problem:e.code?'本机设置保存失败':e.message},400)}
+        }
         if(req.url==='/api/pulse'){
           const snapshot=data;
           try{
@@ -120,6 +160,15 @@ if(!process.argv.includes('--build')){
           if(!radar)return send({problem:'本机监控存储不可用'},503);
           try{return send(await radar.request(input))}catch{return send({problem:'请检查设置，最多可监控 30 只股票。'},400)}
         }
+        if(req.url==='/api/ai-screen'){
+          const snapshot=data;
+          if(input?.date!==snapshot.date)return send({problem:'收盘数据已更新，请刷新页面。'},409);
+          try{
+            const result=await aiScreen(snapshot,input.fill===true);
+            if(snapshot!==data)return send({problem:'收盘数据已更新，请刷新页面。'},409);
+            return send(result);
+          }catch(e){return send({problem:e.message},503)}
+        }
         if(req.url==='/api/screen'){
           const snapshot = data;
           const result = screen(snapshot,await universe(snapshot),input);
@@ -140,13 +189,18 @@ if(!process.argv.includes('--build')){
           if(!['status','add','edit','remove','trade','correct','void'].includes(input?.op))return send({},400);
           try{
             const result=await monitor.request(input);
-            if(input.op==='status')result.checkpoints=checkpoints?.status()??{warning:preview?'预览模式不执行监控':'节点记录解密失败，节点监控未启动'};
+            if(input.op==='status'){
+              result.checkpoints=checkpoints?.status()??{warning:preview?'预览模式不执行监控':'节点记录解密失败，节点监控未启动'};
+              try{result.review=await portfolioReview(result,data)}
+              catch{result.reviewError='持仓复盘暂不可用，交易明细仍可查看。'}
+            }
             return send(result);
           }catch{return send({problem:'持仓未保存，请检查本机加密存储。'},503)}
         }
         if(!['status','enable','retry','disable'].includes(input?.op))return send({},400);
         try{return send(await push(data,input.op,input))}catch{return send({problem:'无法保存本机加密配置，请检查系统权限及推送记录。'},503)}
       }
+      if(req.url==='/api/flow'&&req.method==='GET')return send(flow?.status()??{active:false,warning:'预览模式不采集盘中资金。'});
       if(req.url==='/api/status')return send({date:data.date,research:true,national:(await nationalSnapshot())?.updated});
       if(req.url==='/api/update'&&req.method==='POST'&&req.headers['x-local']==='1'){
         await check();await deliver();return send({date:data.date,updated:data.updated});
@@ -179,6 +233,11 @@ if(!process.argv.includes('--build')){
   if(radar){void radar.tick();setInterval(radar.tick,30000)}
   if(!preview && monitor){void monitor.tick();setInterval(monitor.tick,15000)}
   if(!preview){
+    if(sequoia){
+      const scan=()=>sequoia.tick().catch(()=>console.warn('Sequoia-X 定时扫描未启动'));
+      scan();setInterval(scan,60000);
+    }
+    void flow.tick();setInterval(flow.tick,10000);
     if(checkpoints){void checkpoints.tick();setInterval(checkpoints.tick,5000)}
     tick(true);
     setInterval(tick,5*60000);

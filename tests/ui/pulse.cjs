@@ -13,6 +13,7 @@ const root=resolve(__dirname,'../..');
     // The rank card uses the snapshot; do not request external candle data in the UI test.
     await page.route('**/api/stock/*',r=>r.fulfill({json:{}}));
     await page.goto(url);
+    await page.locator('.homeMore > summary').click();
     await page.locator('.ps-brief').click();
     await page.locator('#psHealth').waitFor();
     assert.equal(await page.locator('.ps-page h2').count(),5);
@@ -36,6 +37,7 @@ const root=resolve(__dirname,'../..');
       }
     }
     await page.locator('nav a[href="#home"]').click();
+    await page.locator('.homeMore > summary').click();
     await page.locator('.ps-brief').waitFor();
     assert.deepEqual(errors,[]);
     console.log('PASS: market observations, rankings, details, theme and responsive layout');

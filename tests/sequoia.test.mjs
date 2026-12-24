@@ -1,0 +1,89 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {setTimeout as wait} from 'node:timers/promises';
+import {createSequoia,settings} from '../src/sequoia.mjs';
+
+const config={source:'tickflow',fallbacks:['baostock','akshare'],daily:true,notify:'dashboard'};
+const day='2026-12-22';
+const result={report:{source:'tickflow',day,noticeDay:day,names:{'000001':'平安银行'},covered:5100,
+  groups:[{key:'turtle',codes:['000001']},{key:'private_placement',codes:[]}]}};
+const status=s=>s.request({op:'status'});
+async function done(s){
+  for(let n=0;n<200;n++){
+    const state=await status(s);
+    if(!state.busy)return state;
+    await wait(5);
+  }
+  assert.fail('timeout');
+}
+async function fixture(t){
+  const dir=await mkdtemp(join(tmpdir(),'stock-sequoia-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const calls=[],sent=[];
+  const opts={dir,installed:()=>true,now:()=>day+'T19:15:00',run:async job=>{calls.push(job);return result},send:async text=>{sent.push(text);return ''}};
+  return {opts,calls,sent};
+}
+test('source validation and credentials never enter the saved configuration',()=>{
+  assert.deepEqual(settings({...config,token:'hidden'}),config);
+  for(const unsafe of [{source:'--cards'},{fallbacks:['tickflow']},{fallbacks:['other']},{fallbacks:['akshare','akshare']},{notify:true},{daily:'true'}])
+    assert.throws(()=>settings({...config,...unsafe}));
+});
+test('daily job is reserved once per trading day across restart, manual scans never post',async t=>{
+  const {opts,calls,sent}=await fixture(t);
+  const s=await createSequoia(opts);
+  await s.request({op:'configure',...config});
+  await s.request({op:'scan'});
+  assert.equal((await done(s)).market.covered,5100);
+  assert.equal(sent.length,0);
+  await Promise.all([s.tick(),s.tick()]);
+  const state=await done(s);
+  assert.equal(state.market.groups.length,1);
+  assert.equal(state.notice.group.key,'private_placement');
+  assert.match(sent[0],/平安银行000001/);
+  const again=await createSequoia(opts);
+  await again.tick();
+  assert.equal(calls.length,2);
+  assert.equal(sent.length,1);
+  assert.deepEqual(calls[0].fallbacks,config.fallbacks);
+});
+test('maintenance and partial failure preserve the valid market report',async t=>{
+  const {opts}=await fixture(t);
+  const s=await createSequoia(opts);
+  await s.request({op:'scan'});await done(s);
+  const next=await createSequoia({...opts,run:async j=>j.op==='scan'?{problem:'行情缺失',
+    report:{day:null,noticeDay:'2026-12-23',groups:[{key:'private_placement',codes:['000002']}]}}:{done:true,count:42}});
+  await next.request({op:'backfill',source:'baostock'});
+  assert.equal((await done(next)).last.count,42);
+  await next.request({op:'scan'});
+  const st=await done(next);
+  assert.equal(st.market.day,day);
+  assert.equal(st.notice.day,'2026-12-23');
+  assert.equal(st.last.note,'行情缺失');
+});
+test('reject concurrent writers, unsupported actions and preview operations',async t=>{
+  const {opts}=await fixture(t);
+  let release;
+  const s=await createSequoia({...opts,run:()=>new Promise(ok=>{release=ok})});
+  await assert.rejects(s.request({op:'shell'}));
+  await assert.rejects(s.request({op:'sync',source:'unknown'}));
+  await s.request({op:'scan'});
+  await assert.rejects(s.request({op:'sync',source:'akshare'}));
+  release(result);await done(s);
+  const preview=await createSequoia({...opts,preview:true});
+  await assert.rejects(preview.request({op:'scan'}));
+  assert.equal(await preview.tick(),undefined);
+});
+test('scheduled card routing skips holidays, weekends and early scans',async t=>{
+  const {opts,calls}=await fixture(t);
+  let now;
+  const s=await createSequoia({...opts,now:()=>now});
+  await s.request({op:'configure',...config,notify:'cards'});
+  for(now of ['2026-12-22T19:14:59','2026-12-26T19:16:00','2027-01-01T22:00:00'])await s.tick();
+  assert.equal(calls.length,0);
+  now=day+'T19:17:00';
+  await s.tick();await done(s);
+  assert.equal(calls[0].cards,true);
+});

@@ -5,6 +5,7 @@
 !/.gitignore
 !/.gitattributes
 !/README.md
+!/AGENTS.md
 !/package.json
 !/pnpm-lock.yaml
 
@@ -22,9 +23,15 @@
 !/scripts/find-node.cmd
 !/scripts/package-cloud.mjs
 !/scripts/unlocks.py
+!/scripts/setup-sequoia.py
+!/scripts/sequoia.py
+!/scripts/setup-aistock4a.py
+!/scripts/aistock4a.py
 
 !/src/
 !/src/backtest.mjs
+!/src/snapshots.mjs
+!/src/evidence.mjs
 !/src/history.mjs
 !/src/pulse.mjs
 !/src/pulse-store.mjs
@@ -34,8 +41,13 @@
 !/src/checkpoints.mjs
 !/src/feishu.mjs
 !/src/ledger.mjs
+!/src/portfolio.mjs
 !/src/market.mjs
+!/src/flow.mjs
+!/src/sequoia.mjs
 !/src/model.mjs
+!/src/ai-screen.mjs
+!/src/aistock4a.mjs
 !/src/monitor.mjs
 !/src/national.mjs
 !/src/signals.mjs
@@ -48,6 +60,11 @@
 
 !/public/
 !/public/app.js
+!/public/navigation.js
+!/public/ai-screen.js
+!/public/aistock4a.js
+!/public/flow.js
+!/public/sequoia.js
 !/public/national.js
 !/public/pulse.js
 !/public/index.html
@@ -60,10 +77,18 @@
 
 !/tests/
 !/tests/strategy.test.mjs
+!/tests/snapshots.test.mjs
+!/tests/evidence.test.mjs
 !/tests/cloud.test.mjs
 !/tests/feishu.test.mjs
 !/tests/ledger.test.mjs
+!/tests/portfolio.test.mjs
 !/tests/model.test.mjs
+!/tests/ai-screen.test.mjs
+!/tests/aistock4a.test.mjs
+!/tests/flow.test.mjs
+!/tests/sequoia.test.mjs
+!/tests/sequoia_test.py
 !/tests/pulse.test.mjs
 !/tests/national.test.mjs
 !/tests/monitor.test.mjs
@@ -75,6 +100,11 @@
 !/tests/fixtures/market.mjs
 !/tests/ui/
 !/tests/ui/dashboard.cjs
+!/tests/ui/navigation.cjs
+!/tests/ui/ai-screen.cjs
+!/tests/ui/aistock4a.cjs
+!/tests/ui/flow.cjs
+!/tests/ui/sequoia.cjs
 !/tests/ui/pulse.cjs
 !/tests/ui/positions.cjs
 !/tests/review.test.mjs

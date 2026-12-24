@@ -13,6 +13,7 @@ const screenshots=resolve(root,'data/screenshots');
   p.setDefaultTimeout(3000);
   const policy=require('../../data/market.json').plan?.risk?.policy;
   if(policy){
+    await p.locator('.homeMore > summary').click();
     await p.locator('.policy-panel summary').click();
     assert.equal(await p.locator('.policy-panel li a').count(),policy.events.length+policy.pending.length);
     await p.locator('.policy-panel summary').click();
@@ -48,6 +49,8 @@ const screenshots=resolve(root,'data/screenshots');
     await p.setViewportSize({width:1440,height:980});
     await p.screenshot({path:resolve(screenshots,'portfolio.png')});
   }
+  assert.equal(await p.locator('nav > a').count(),3);
+  await p.locator('#mainNav [data-group="market"] summary').click();
   await p.locator('nav a[href="#national"]').click();
   await p.locator('#ntBody').waitFor();
   if(await p.locator('#ntFund').count()){
@@ -67,8 +70,8 @@ const screenshots=resolve(root,'data/screenshots');
     }
     await p.setViewportSize({width:1440,height:980});
   }
-  await p.locator('nav a').nth(1).click();await p.locator('.primary').click();await p.fill('#query','600519');await p.locator('.result .star').click();await p.locator('.stocklink').waitFor();
-  await p.locator('nav a').first().click();await p.locator(count?'.pick.selected':'.plan-empty').waitFor();
+  await p.locator('#mainNav a[href="#watch"]').click();await p.locator('.primary').click();await p.fill('#query','600519');await p.locator('.result .star').click();await p.locator('.stocklink').waitFor();
+  await p.locator('#mainNav a[href="#home"]').click();await p.locator(count?'.pick.selected':'.plan-empty').waitFor();
   await p.reload(); await p.locator(count?'.pick.selected':'.plan-empty').waitFor();
   for(let w of [1280,1080,960,780,600,390,360]){
    await p.setViewportSize({width:w,height:830});

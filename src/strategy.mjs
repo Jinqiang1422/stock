@@ -21,13 +21,16 @@ export function regime(benchmark, breadth) {
   return {cap, breadth, week, average, medium, rising:average>prior, reasons, last, label:cap===0?'暂停开仓':cap===15?'谨慎':'常规'};
 }
 
-export async function loadReports(start, end, persist=true) {
+export function reportKeys(start,end){
+  const earliest=periods(start)[2];
+  return periods(end).filter(day=>day>=earliest).map(period=>({period,
+    key:Date.parse(end)-Date.parse(period)>140*86400000 ? 'accounts-'+period : 'accounts-'+period+'-'+end}));
+}
+export async function loadReports(start, end, persist=true, read=cached) {
   const reports = new Map();
-  const earliest = periods(start)[2];
-  for (const period of periods(end).filter(day=>day>=earliest)) {
+  for (const {period,key} of reportKeys(start,end)) {
     const load = ()=>accounts(period);
-    const settled = Date.parse(end)-Date.parse(period)>140*86400000;
-    const rows = persist ? await cached(settled ? `accounts-${period}` : `accounts-${period}-${end}`,load) : await load();
+    const rows = persist ? await read(key,load) : await load();
     for (const [code,financial] of rows) {
       if (!reports.has(code)) reports.set(code,[]);
       reports.get(code).push(financial);
