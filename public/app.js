@@ -55,6 +55,10 @@ function home(){
  <div class="entry"><div><div class="muted">参考买入价</div><strong><small>¥</small>${fix(a.buy)}</strong></div><div class="mini" title="近 30 个交易日收盘价">${spark(db.history[id].slice(-30).map(b=>b[2]),'st'+i,true)}</div></div>
  <div class="bottom"><div>收盘价 <b>${fix(s.close)}</b> <span class="${color(s.pct)}">${pct(s.pct)}</span></div><div>综合评分 <b class="blue">${fix(a.score,1)}</b></div></div></article>`}).join('')}</div><div id="analysis"></div><section id="shortcuts" aria-label="常用工具"></section><details class="surface homeMore"><summary>市场环境与选股依据</summary><div>${strategyBanner()}${pulseBrief()}${policyPanel(db.strategy)}</div></details>`;
  renderShortcuts();
+ const variant=db.strategy.robustPicks;
+ if(variant&&db.picks.join()!==variant.join()){
+   $('.homeMore > div').insertAdjacentHTML('afterbegin',`<div class="net-check"><h3>剔除最佳一笔 · 研究对照</h3><p>若要求去掉单股历史最佳一笔后仍盈利，按原排名筛选将得到 ${variant.map(labelStock).join('、')||'空名单'}。仅作敏感性检查，正式精选和仓位上限保持不变。<a class="link" href="#test">查看回测</a></p></div>`);
+ }
  if(selected)detail();
 }
 function chartBox(id){return `<div class="surface chartbox"><div class="line chartHead"><h2>${name(id)}</h2>${fullCode(id)}<div class="ranges">${[20,60,120].map(n=>`<button data-id="${n}" data-action="period" class="${period===n?'active':''}">${n}日</button>`).join('')}</div><button class="iconbtn expand" data-action="expand" aria-label="放大行情图" title="放大行情图">${ico('expand',17)}</button></div><div class="legend"></div><div class="plot" data-stock="${id}"></div></div>`}
@@ -63,7 +67,7 @@ function detail(){
  const items=[
    ['trend',esc(a.sector),`行业涨幅领先全市场 ${fix(a.strength)} 个百分点。归母净利同比 ${pct(a.growth)}，PE ${fix(a.pe)} 倍。`],
    ['target','交易计划',`若以 ${fix(a.buy)} 元成交，止盈 <b class="up">${fix(a.upper)}</b> 元，止损 <b class="down">${fix(a.lower)}</b> 元。按实际成交成本重算。`],
-   ['shield','仓位与退出',`单股上限 ${a.weight}%，同行业仅一只。买入次日起检查，持有满 20 个交易日按收盘价模拟退出。`]
+   ['shield','仓位与退出',`单股上限 ${a.weight}%，同行业仅一只。买入次日起检查，持有满 20 个交易日按收盘价模拟退出。${a.withoutBest<=0&&Number.isFinite(a.withoutBest)?'<b>去掉最佳一笔后，历史模拟不再盈利。</b>':''}`]
  ];
  $('#analysis').innerHTML=`<div class="analysis">${chartBox(selected)}<aside class="surface insight"><div class="line"><h2>${ico('spark',21)} 入选解读</h2><button class="link" data-action="score">评分详情 ${ico('arrow',14)}</button></div><div class="reasons">${items.map(([ic,t,d])=>`<div class="reason ${ic}"><span>${ico(ic,18)}</span><div><h3>${t}</h3><p>${d}</p></div></div>`).join('')}</div><button class="recap" data-action="backtest">${ico('chart',17)} 单股模拟 · ${n} 笔，止盈 ${wins} / 止损 ${a.stops} ${ico('arrow',15)}</button></aside></div>`;
  drawAll();
@@ -128,12 +132,29 @@ function equityChart(curve){
  <polyline points="${line('net')}" fill="none" stroke="var(--blue)" stroke-width="2.5"/></svg>
  <div class="line"><span>${curve[0].date}</span><span>${curve.at(-1).date}</span></div></div>`;
 }
+function robustnessView(b){
+ if(!b.robustness)return '';
+ const {baseline,filtered,changes}=b.robustness;
+ const delta=filtered.net-baseline.net;
+ const fields=[['组合净收益','net',pct],['最大回撤','drawdown',pct],['同仓位沪深 300','matched',pct],['平均仓位','meanExposure',pct],
+   ['已平仓','closed',String],['成交率','fillRate',pct],['净盈利胜率','winRate',pct],['平均盈亏比','payoff',fix],['盈利因子','profitFactor',fix],['最长连亏','maxLossRun',String],['平均持有天数','meanAge',fix]];
+ const names=ids=>ids.map(code).map(esc).join(' / ')||'空缺';
+ return `<div id="robustCheck" class="net-check"><h3>去掉最佳一笔，选股结果会变吗？</h3>
+   <p>要求单股历史模拟去掉最赚钱的一笔后，剩余交易平均净收益仍为正。再按原评分和行业限制重选，共 ${changes.length} 天名单变化。组合净收益 ${pct(baseline.net)} → ${pct(filtered.net)}，相差 ${delta>0?'+':''}${fix(delta,3)} 个百分点。仅作研究，未替换正式精选。</p>
+   <details><summary class="link">比较风险、分段表现与换股记录</summary>
+   <div class="scroll"><table><thead><tr><th>同区间独立模拟</th><th>正式精选</th><th>剔除最佳一笔</th></tr></thead><tbody>
+   ${fields.map(([title,key,fmt])=>`<tr><td>${title}</td>${[baseline,filtered].map(r=>`<td>${r[key]==null?'—':fmt(r[key])}</td>`).join('')}</tr>`).join('')}
+   ${(b.windows||[]).map(w=>`<tr><td>${w.start} 至 ${w.end}</td><td>${pct(w.net)} · 平仓 ${w.hits+w.stops+w.timeout} 笔</td><td>${pct(w.robust.net)} · 平仓 ${w.robust.closed} 笔</td></tr>`).join('')}
+   ${changes.map(d=>`<tr><td>${d.date}</td><td>${names(d.before)}</td><td>${names(d.after)}</td></tr>`).join('')}
+   </tbody></table></div><p>成交率按有结果的模拟委托计算，不含仓位限制和期末待执行。盈亏比为平均盈利与平均亏损绝对值之比，盈利因子按各笔净收益率的正负合计计算。各段独立空仓起算。请结合平仓笔数判断，空仓期间没有交易样本。</p></details></div>`;
+}
 function portfolioView(b){
  if(!b) return '<p class="explain">暂无可用的组合回测。运行 node stock.mjs backtest --days 243 后刷新看板。</p>';
  const rate=value=>value==null?'—':fix(value,1)+'%';
  const windows=(b.windows||[]).map(w=>`<tr><td>${w.start} 至 ${w.end}</td><td>${pct(w.net)}</td><td>${pct(w.benchmark)}</td><td>${pct(w.drawdown)}</td><td>${w.hits} / ${w.stops} / ${w.timeout}</td><td>${w.flatDays}</td></tr>`).join('');
  return `<div class="listhead"><h2>逐日组合回测</h2><span class="muted">${b.start} 至 ${b.end} · ${b.sessions} 个交易日</span></div>
  ${metricList([['组合净收益',pct(b.net)],['沪深 300',pct(b.benchmark)],['超额收益',fix(b.excess)+' 个百分点'],['最大回撤',pct(b.drawdown)]])}
+ ${robustnessView(b)}
  ${(() => {
   const r=b.review?.summary;
   if(!r)return '';
@@ -222,7 +243,7 @@ function method(){
 function score(){
  const a=db.analysis[selected];
  const rows=[['历史止盈',30,0,`${a.trades.length} 笔中 ${a.hits} 笔先止盈`],['止损控制',25,1,`${a.stops} 笔先止损，计数经小样本平滑`],['趋势',15,2,`近 5 日 ${pct(a.gain)}`],['行业强度',10,3,`${esc(a.sector)} 领先 ${fix(a.strength)} 个百分点`],['基本面',10,4,`${a.period} 财报于 ${a.disclosed} 披露，归母净利同比 ${pct(a.growth)}`],['波动控制',10,5,`ATR 占比 ${fix(a.atrPct)}%`]];
- dialog(name(selected)+' · 评分详情',`<div class="doc"><h3>综合评分 ${fix(a.score,1)} / 100</h3>${rows.map(([label,weight,i,desc])=>`<div class="factor"><b>${label}（${weight}%）</b><strong>${a.factors[i]}</strong><div><i style="width:${a.factors[i]}%"></i></div><p>${desc}</p></div>`).join('')}</div>`);
+ dialog(name(selected)+' · 评分详情',`<div class="doc"><h3>综合评分 ${fix(a.score,1)} / 100</h3><p>技术模拟平均净收益 ${pct(a.net)}，去掉最好一笔后 ${a.withoutBest==null?'样本不足':pct(a.withoutBest)}。这项检查不参与评分。</p>${rows.map(([label,weight,i,desc])=>`<div class="factor"><b>${label}（${weight}%）</b><strong>${a.factors[i]}</strong><div><i style="width:${a.factors[i]}%"></i></div><p>${desc}</p></div>`).join('')}</div>`);
 }
 function indexDetail(i){
  const s=db.indices[i];dialog(esc(s.name)+' · 分时走势',`<div class="doc"><h2 class="${color(s.pct)}">${fix(s.close)}　${pct(s.pct)}</h2><p>${db.date}　昨收 ${fix(s.prev)}　最高 ${fix(Math.max(...s.line.map(p=>p[1])))}　最低 ${fix(Math.min(...s.line.map(p=>p[1])))}</p><div class="bigindex ${color(s.pct)}">${spark(s.line.map(p=>p[1]),'bigindex')}</div><div class="axis">09:30<span>11:30 / 13:00</span>15:00</div></div>`)

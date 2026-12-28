@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {portfolio} from '../src/backtest.mjs';
+import {portfolio,bookSummary} from '../src/backtest.mjs';
 import {regime,shortlistForDate,noticeStatus,rawBars} from '../src/strategy.mjs';
 import {adjusted} from '../src/model.mjs';
 
@@ -53,6 +53,14 @@ test('未触价、停牌、期末持仓及缺价逐项记录，未平仓不计�
   assert.equal(book.open,1);
   assert.equal(book.suspended,1);
   assert.equal(book.winRate,null);
+  const summary=bookSummary(book);
+  assert.equal(summary.fillRate,50);
+  assert.equal(summary.profitFactor,null);
+  assert.equal(summary.maxLossRun,null);
+});
+test('策略对照按已完成委托计算成交率，平仓盈亏比分开处理',()=>{
+  const s=bookSummary({trades:[-2,-4,9,0,-3].map(net=>({net,age:3})),open:1,unfilled:2,blocked:7});
+  assert.deepEqual([s.meanAge,s.fillRate,s.maxLossRun,s.profitFactor,s.payoff],[3,75,2,1,3]);
 });
 
 import {classifyPolicy,exchangeList,policyTiming,policyStudy} from '../src/policy.mjs';

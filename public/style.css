@@ -234,6 +234,9 @@ nav a.unread:before{content:"";position:absolute;right:-6px;top:22%;width:6px;he
 #sxRows td,#sxRows th{padding:10px 12px}#sxRows td:nth-child(4){white-space:normal;min-width:145px}
 }
 #aiReport{--pad:25px;line-height:1.8}
+#aiReport .stage-tabs{justify-content:flex-start;margin-bottom:14px}
+#robustCheck summary{cursor:pointer;margin-top:8px}
+#robustCheck .scroll{max-height:400px;margin-top:10px}
 #aiStatus{color:var(--blue)}
 .ai-compare{display:flex;flex-wrap:wrap;align-items:center;gap:4px 20px;margin:0 var(--pad) 14px;font-size:13px;color:var(--sub)}
 .ai-compare b,.ai-compare strong{color:var(--ink)}

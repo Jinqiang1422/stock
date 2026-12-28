@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {features,ranks,rankIC,ridge,train,label,observation,validate} from '../src/ai-screen.mjs';
+import {features,ranks,rankIC,ridge,train,label,observation,validate,stableLeaders} from '../src/ai-screen.mjs';
 
 test('rank IC uses average ranks for ties and omits constant samples',()=>{
   assert.deepEqual(ranks([7,7,1]),[.5,.5,-1]);
@@ -18,6 +18,7 @@ test('training ends six sessions before each signal, pending labels cannot chang
   assert.equal(train(days,84),null);
   const original=train(days,140);
   assert.deepEqual([original.start,original.end,original.days],[15,134,120]);
+  assert.deepEqual(original.halves.map(h=>[h.start,h.end]),[[15,74],[75,134]]);
   for(const day of days.slice(135))day.examples[0].y=-100;
   assert.deepEqual(train(days,140),original);
 });
@@ -35,9 +36,46 @@ test('empty or discontinuous factor history is not a low volatility observation'
   const history=Array.from({length:20},()=>new Map([['600001',1]]));
   const [row]=features([s],history);
   assert.equal(row.raw[8],0);
+  assert.equal(row.direction,null);
   assert.equal(features([{...s,cap:null}],history).length,0);
   history[0].clear();
   assert.equal(features([s],history).length,0);
+});
+test('双期确认拒绝分段反向、跨行业高联动、零波动和分段样本不足',()=>{
+  const model={halves:[{weights:[1,0]},{weights:[0,1]}]};
+  const rows=[[1,0],[0,1],[1,0],null,[0,1],[-1,0]].map((direction,id)=>({
+    id,sector:String(id),score:1,x:[1,id===1?-1:1],direction}));
+  const {picks,rejected}=stableLeaders(rows,model);
+  assert.deepEqual(picks.map(r=>r.id),[0,4,5]);
+  assert.deepEqual(rejected.map(r=>r.id),[1,2,3]);
+  assert.deepEqual(picks.map(r=>r.maxCorrelation),[null,0,0]);
+  assert.equal(stableLeaders(rows,{halves:[null,model.halves[1]]}).ready,false);
+});
+test('双期名单先确定再核对行情和风险，缺价不递补，不改变原模型',()=>{
+  const {data,fit}=fixture();
+  fit.model.halves=[fit.model,fit.model].map(m=>({weights:m.weights}));
+  fit.rows.forEach((row,i)=>row.direction=fit.rows.map((_,j)=>Number(i===j)));
+  const baseline=observation(data,fit);
+  assert.equal(baseline.stable.candidates.length,3);
+  data.plan.notices.sh600000='risk';data.stocks[2].amount=null;
+  const {stable}=observation(data,fit);
+  assert.deepEqual(stable.candidates.map(s=>s.id),['sh600004']);
+  assert.equal(stable.excluded.length,2);
+  assert.equal(stable.candidates[0].clear,false);
+});
+test('双期与原始排名只比较同日满三只且收益齐全的样本',()=>{
+  const {fit}=fixture();
+  const days=Array.from({length:135},(_,date)=>({date,close:100+date,examples:[{x:[1],y:1}],
+    rows:fit.rows.map((r,i)=>({...r,x:[i],outcome:i,direction:fit.rows.map((_,j)=>Number(i===j))}))}));
+  for(const r of days[128].rows)r.direction=[1];
+  const v=validate(days);
+  assert.equal(v.trials.at(-1).stable,null);
+  // The original fit is ready at index 85. The older half needs 40 days, first available at 105.
+  assert.equal(v.trials.find(t=>t.stable!==null).date,105);
+  assert.equal(v.comparison.n,128-105);
+  assert.equal(v.comparison.original,v.comparison.stable);
+  assert.equal(v.comparison.changed,0);
+  assert.equal(v.comparison.cohorts.reduce((n,g)=>n+g.n,0),v.comparison.n);
 });
 function fixture(){
   const date='2026-12-23';

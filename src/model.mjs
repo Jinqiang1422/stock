@@ -19,14 +19,29 @@ export function adjusted(bars) {
   return result;
 }
 function signal(bars,i) {
-  const window=adjusted(bars.slice(i-19,i+1));
-  const [,open,close,high,low,volume]=window[19];
-  const ma=n=>mean(window.slice(-n).map(row=>row[2]));
-  const ma5=ma(5),ma20=ma(20);
-  const atr=mean(window.slice(-14).map((bar,j)=>Math.max(bar[3],window[j+5][2])-Math.min(bar[4],window[j+5][2])));
-  const volRatio=volume/mean(window.slice(-6,-1).map(row=>row[5]));
+  // Most windows have no corporate action. Keep chronological summation order
+  // and rebase only the affected windows, never using a later adjustment.
+  let window=bars,end=i;
+  for(let j=i;j>i-19;j--){
+    if(bars[j][8]>0&&bars[j][8]!==bars[j-1][2]){
+      window=adjusted(bars.slice(i-19,i+1));end=19;break;
+    }
+  }
+  const [,open,close,high,low,volume]=window[end];
+  let sum=0,recent=0,range=0,priorVolume=0;
+  for(let j=end-19;j<=end;j++){
+    const bar=window[j];
+    sum+=bar[2];
+    if(j>end-5)recent+=bar[2];
+    if(j>=end-5&&j<end)priorVolume+=bar[5];
+    if(j>end-14){
+      const prev=window[j-1][2];
+      range+=Math.max(bar[3],prev)-Math.min(bar[4],prev);
+    }
+  }
+  const ma5=recent/5,ma20=sum/20,atr=range/14,volRatio=volume/(priorVolume/5);
   const buy=price(close-Math.max(.01,.25*atr));
-  const gain=move(close,window[14][2]),atrPct=100*atr/close,change=move(close,window[18][2]);
+  const gain=move(close,window[end-5][2]),atrPct=100*atr/close,change=move(close,window[end-1][2]);
   const valid=close>open && change>=.19 && change<6.01 && close>ma20 && high>low && atrPct<=4 && gain<=8 && buy>0;
   return {buy,ma5,ma20,atr,volRatio,gain,atrPct,valid};
 }
@@ -52,6 +67,12 @@ export function exitOrder(bar,cost,age,netTarget=false) {
 }
 export function simulate(bars,i) {
   if (i<19 || i+1>=bars.length) return null;
+  const today=bars[i];
+  if(today[2]<=today[1]||today[3]<=today[4])return null;
+  if(!(today[8]>0)){
+    const change=move(today[2],bars[i-1][2]);
+    if(change<.19||change>=6.01)return null;
+  }
   const sig=signal(bars,i);
   if (!sig.valid) return null;
   const bar=bars[i+1],fill=entry(bar,sig.buy,bars[i][2]);
@@ -65,10 +86,10 @@ export function simulate(bars,i) {
   }
   return {date:bar[0],fill,reason:'open'};
 }
-export function analyse(bars) {
+export function analyse(bars,current) {
   if (!bars || bars.length<30) return null;
   const last=bars.length-1;
-  const current=signal(bars,last);
+  current??=signal(bars,last);
   const trades=[];
   for (let i=Math.max(20,last-240);i<last;i++) {
     const trade=simulate(bars,i);
@@ -82,7 +103,9 @@ export function analyse(bars) {
   const hits=trades.filter(t=>t.reason==='profit').length;
   const stops=trades.filter(t=>t.reason==='loss').length;
   const net=n?mean(trades.map(t=>t.next)):0;
-  return {...current,trades:trades.reverse(),hits,stops,net,eligible:false};
+  const returns=trades.map(t=>t.next).sort((a,b)=>a-b);
+  const withoutBest=n>1?mean(returns.slice(0,-1)):null;
+  return {...current,trades:trades.reverse(),hits,stops,net,withoutBest,eligible:false};
 }
 
 export function rank(plan,history) {
@@ -90,12 +113,14 @@ export function rank(plan,history) {
   for (const stock of plan.pool) {
     const bars=history[stock.id],bar=bars?.at(-1);
     if (!bar || bar[0]!==plan.date || Math.abs(bar[2]-stock.close)>.006 || bars.length<120) continue;
-    const stats=analyse(bars);
-    analysis[stock.id]=stats;
-    const n=stats.trades.length;
     const turnover=bar[5]*10000/stock.shares;
     // Lots times the day's low give a conservative lower bound in yuan.
-    if (!stats.valid || bar[4]*bar[5]*100<2e8 || !(turnover>=.35 && turnover<15)) continue;
+    if (!(bar[4]*bar[5]*100>=2e8) || !(turnover>=.35 && turnover<15)) continue;
+    const current=signal(bars,bars.length-1);
+    if(!current.valid)continue;
+    const stats=analyse(bars,current);
+    analysis[stock.id]=stats;
+    const n=stats.trades.length;
     if (n<rules.minSamples || stats.net<=0 || stats.stops*2>n) continue;
     // Shrink sparse target/stop counts toward one third each before scoring.
     const factors=[clip(150*(stats.hits+2)/(n+6)),clip(100-100*(stats.stops+2)/(n+6)),
@@ -109,21 +134,27 @@ export function rank(plan,history) {
   return {analysis,ranked};
 }
 
-export function report(data) {
-  const plan=data.plan;
-  if (!plan || plan.date!==data.date) return {...data,picks:[],analysis:{},strategy:{problem:'等待核验当日基准、财报、行业和公告',cap:0}};
-  const {analysis,ranked}=rank(plan,data.history);
+export function selectPicks(plan,{analysis,ranked},robust=false) {
   const picks=[],sectors=new Set();
   for (const id of ranked) {
     const a=analysis[id];
-    if (plan.notices?.[id]!=='clear' || sectors.has(a.sector)) continue;
-    a.eligible=true;
-    a.weight=plan.risk.cap/rules.maxPicks;
+    if (!plan.risk.cap || plan.notices?.[id]!=='clear' || sectors.has(a.sector)) continue;
+    if(robust&&!(a.withoutBest>0))continue;
     sectors.add(a.sector);
     picks.push(id);
     if (picks.length===rules.maxPicks) break;
   }
+  return picks;
+}
+
+export function report(data) {
+  const plan=data.plan;
+  if (!plan || plan.date!==data.date) return {...data,picks:[],analysis:{},strategy:{problem:'等待核验当日基准、财报、行业和公告',cap:0}};
+  const ranking=rank(plan,data.history),{analysis,ranked}=ranking;
+  const picks=selectPicks(plan,ranking);
+  for(const id of picks)Object.assign(analysis[id],{eligible:true,weight:plan.risk.cap/rules.maxPicks});
   const strategy={...plan.risk,total:plan.total,covered:plan.covered,quality:plan.quality,sectorPass:plan.sectorPass,
+    robustPicks:selectPicks(plan,ranking,true),
     scanned:plan.pool.length,ranked:ranked.length,missing:plan.missing||0,problem:plan.problem,
     alerts:ranked.filter(id=>plan.notices?.[id]==='risk').length,unknown:ranked.filter(id=>plan.notices?.[id]==null).length,
     allocation:picks.length*plan.risk.cap/rules.maxPicks, rules};

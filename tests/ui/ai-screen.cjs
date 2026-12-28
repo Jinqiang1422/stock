@@ -16,6 +16,12 @@ const base='http://127.0.0.1:'+(process.env.PORT||5188);
     await visit('select','ai');
     await page.waitForURL('**/#ai');
     await page.locator('.ai-list').waitFor();
+    const stable=page.locator('[data-ai-mode="stable"]'),baseMode=page.locator('[data-ai-mode="base"]');
+    assert.equal(await stable.getAttribute('aria-pressed'),'true');
+    await baseMode.click();
+    assert.equal(await baseMode.getAttribute('aria-pressed'),'true');
+    await stable.click();
+    assert.equal(await stable.getAttribute('aria-pressed'),'true');
     const count=await page.locator('.ai-stock').count();
     assert.ok(count<=3);
     if(count){

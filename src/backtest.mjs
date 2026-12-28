@@ -1,4 +1,4 @@
-import {entry,exitOrder,report,rules} from './model.mjs';
+import {entry,exitOrder,selectPicks,rules} from './model.mjs';
 import {candles,plans,evaluateDay} from './strategy.mjs';
 import {download} from './history.mjs';
 import {pathTo} from './market.mjs';
@@ -130,6 +130,22 @@ export function portfolio(days,series,netTarget=false) {
     trades,curve,decisions,recommendations,fills,review};
 }
 
+export function bookSummary(book){
+  const {net,matched,benchmark,drawdown,winRate,meanExposure,trades,open,unfilled,blocked}=book;
+  let gains=0,losses=0,wins=0,losers=0,streak=0,maxLossRun=0,age=0;
+  for(const t of trades){
+    age+=t.age;
+    if(t.net>0){gains+=t.net;wins++}
+    if(t.net<0){losses-=t.net;losers++}
+    streak=t.net<0?streak+1:0;
+    maxLossRun=Math.max(streak,maxLossRun);
+  }
+  const closed=trades.length,filled=closed+open;
+  return {net,matched,benchmark,drawdown,winRate,meanExposure,closed,open,filled,unfilled,blocked,
+    fillRate:percent(filled,filled+unfilled),maxLossRun:closed?maxLossRun:null,meanAge:closed?age/closed:null,
+    payoff:wins&&losers?(gains/wins)/(losses/losers):null,profitFactor:losses?gains/losses:null};
+}
+
 export async function backtest(end,count=81) {
   if (!Number.isInteger(count)||count<2||count>243) throw Error('回测交易日数须在 2 至 243 之间');
   const list=await plans(end,count);
@@ -140,19 +156,20 @@ export async function backtest(end,count=81) {
   const screened=[];
   for (const plan of list) {
     const risk={...plan.risk,cap:plan.risk.policy.trialCap};
-    const inputs=await evaluateDay({...plan,risk},series);
-    const result=report({date:plan.date,...inputs});
-    const picks=result.picks.map(id=>{
+    const inputs=await evaluateDay({...plan,risk},series,{includeRanking:true});
+    const {ranking}=inputs;
+    const makePicks=robust=>selectPicks(inputs.plan,ranking,robust).map(id=>{
       const {name,close,sector}=plan.pool.find(s=>s.id===id);
-      const {score,buy,weight}=result.analysis[id];
-      return {id,name,sector,previous:close,limit:buy,score,weight};
+      const {score,buy}=ranking.analysis[id];
+      return {id,name,sector,previous:close,limit:buy,score};
     });
-    screened.push({date:plan.date,close:plan.close,risk:plan.risk,picks,ranked:result.strategy.ranked,missing:inputs.plan.missing});
+    screened.push({date:plan.date,close:plan.close,risk:plan.risk,picks:makePicks(false),robust:makePicks(true),
+      ranked:ranking.ranked.length,missing:inputs.plan.missing});
   }
-  function replayDays(limit){
+  function replayDays(limit,variant='picks'){
     return screened.map(day=>{
       const cap=limit(day.risk);
-      const picks=cap?day.picks.map(p=>({...p,weight:cap/rules.maxPicks})):[];
+      const picks=cap?day[variant].map(p=>({...p,weight:cap/rules.maxPicks})):[];
       return {...day,risk:{...day.risk,cap},picks,ranked:cap?day.ranked:0,missing:cap?day.missing:0};
     });
   }
@@ -164,6 +181,13 @@ export async function backtest(end,count=81) {
     return {net,drawdown,hits,stops,open,closed:trades.length,changed};
   }
   const result=portfolio(days,series);
+  const filtered=replayDays(risk=>risk.cap,'robust');
+  const idsOf=day=>day.picks.map(p=>p.id);
+  const changes=filtered.flatMap((day,i)=>{
+    const before=idsOf(days[i]),after=idsOf(day);
+    return before.join()===after.join()?[]:[{date:day.date,before,after}];
+  });
+  result.robustness={baseline:bookSummary(result),filtered:bookSummary(portfolio(filtered,series)),changes};
   result.technical=comparison(risk=>risk.policy.baseCap);
   result.easingTrial=comparison(risk=>risk.policy.trialCap);
   result.version=3;
@@ -176,8 +200,10 @@ export async function backtest(end,count=81) {
     const split=Math.floor(days.length/2);
     const windows=days.length===243 ? [days.slice(0,81),days.slice(81,162),days.slice(162)] : [days.slice(0,split),days.slice(split)];
     result.windows=windows.map(window=>{
+      const offset=days.indexOf(window[0]);
+      const robust=bookSummary(portfolio(filtered.slice(offset,offset+window.length),series));
       const {start,end,net,benchmark,drawdown,hits,stops,timeout,winRate,open,flatDays}=portfolio(window,series);
-      return {start,end,net,benchmark,drawdown,hits,stops,timeout,winRate,open,flatDays};
+      return {start,end,net,benchmark,drawdown,hits,stops,timeout,winRate,open,flatDays,robust};
     });
   }
   await saveJson(pathTo('data/backtest.json'),result);

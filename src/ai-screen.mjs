@@ -64,7 +64,9 @@ export function features(pool,history){
     if(history.length!==lookback||gain===null||!Number.isFinite(s.cap)||s.cap<=0)continue;
     const avg=mean(changes),vol=Math.sqrt(mean(changes.map(v=>(v-avg)**2)));
     const raw=[s.growth,s.revenueGrowth,s.pe,s.cap/1e8,s.strength,s.pct,compound(changes.slice(-5)),gain,vol];
-    if(raw.every(Number.isFinite))rows.push({id:s.id,sector:s.sector,raw,close:s.close,disclosed:s.disclosed});
+    // All rows use the same 20 market sessions. A constant return series has no defined correlation.
+    const direction=vol>0&&changes.some(v=>v!==changes[0])?changes.map(v=>(v-avg)/(Math.sqrt(lookback)*vol)):null;
+    if(raw.every(Number.isFinite))rows.push({id:s.id,sector:s.sector,raw,close:s.close,disclosed:s.disclosed,direction});
   }
   const columns=factors.map((_,i)=>ranks(rows.map(r=>r.raw[i])));
   return rows.map((row,i)=>({...row,x:columns.map(c=>c[i])}));
@@ -86,7 +88,14 @@ export function train(days,index){
   const mature=days.slice(Math.max(0,index-lag-training+1),index-lag+1).filter(d=>d.examples?.length);
   if(mature.length<80)return null;
   const rows=mature.flatMap(d=>d.examples);
-  return {weights:ridge(rows,rows.length*.05),samples:rows.length,days:mature.length,
+  const midpoint=index-lag-training/2+1;
+  const half=start=>{
+    const valid=days.slice(Math.max(0,start),start+training/2).filter(d=>d.examples?.length);
+    if(valid.length<40)return null;
+    const sample=valid.flatMap(d=>d.examples);
+    return {start:valid[0].date,end:valid.at(-1).date,days:valid.length,weights:ridge(sample,sample.length*.05)};
+  };
+  return {weights:ridge(rows,rows.length*.05),halves:[half(midpoint-training/2),half(midpoint)],samples:rows.length,days:mature.length,
     start:mature[0].date,end:mature.at(-1).date};
 }
 function ordered(rows,model){
@@ -103,6 +112,27 @@ export function diverse(rows){
   return result;
 }
 const leaders=rows=>diverse(rows.filter(row=>row.score>0));
+export const correlationLimit=.7;
+export function stableLeaders(rows,model){
+  const picks=[],rejected=[];
+  const ready=model.halves?.length===2&&model.halves.every(Boolean);
+  if(!ready)return {ready:false,picks,rejected};
+  for(const row of rows){
+    if(!(row.score>0)||!row.sector||picks.some(s=>s.sector===row.sector))continue;
+    const scores=model.halves.map(m=>dot(row.x,m.weights));
+    const reject=reason=>rejected.push({id:row.id,reason});
+    if(!scores.every(s=>s>0)){reject('分段评分未同时为正');continue}
+    if(!row.direction){reject('波动不足，无法核对联动');continue}
+    const correlations=picks.map(s=>dot(s.direction,row.direction));
+    const maxCorrelation=picks.length?Math.max(...correlations):null;
+    if(maxCorrelation!==null&&(!Number.isFinite(maxCorrelation)||maxCorrelation>=correlationLimit)){
+      reject('与已选股票联动过高');continue;
+    }
+    picks.push({...row,scores,maxCorrelation});
+    if(picks.length===3)break;
+  }
+  return {ready:true,picks,rejected};
+}
 export function validate(days){
   const trials=[],groups=Array.from({length:horizon},()=>[]);
   for(let i=Math.max(0,days.length-lag-validation);i<days.length-lag;i++){
@@ -115,7 +145,10 @@ export function validate(days){
     const valid=all.filter(r=>Number.isFinite(r.outcome));
     const ic=rankIC(valid.map(r=>r.score),valid.map(r=>r.outcome));
     if(ic===null)continue;
+    const stable=stableLeaders(all,model).picks;
+    const comparable=stable.length===3&&stable.every(r=>Number.isFinite(r.outcome));
     trials.push({date:day.date,entry:days[i+1].date,exit:days[i+lag].date,ic,
+      stable:comparable?mean(stable.map(r=>r.outcome)):null,stableIds:stable.map(r=>r.id),
       top:mean(top.map(r=>r.outcome)),pool:mean(valid.map(r=>r.outcome)),lowVol:mean(lowVol.map(r=>r.outcome)),
       benchmark:100*(days[i+lag].close/days[i+1].close-1),size:valid.length,
       ids:top.map(r=>r.id)});
@@ -123,7 +156,17 @@ export function validate(days){
     groups[(days.length-lag-1-i)%horizon].push(trials.at(-1));
   }
   const avg=key=>mean(trials.map(t=>t[key]));
-  return {trials,possible:validation,ic:avg('ic'),top:avg('top'),pool:avg('pool'),lowVol:avg('lowVol'),benchmark:avg('benchmark'),
+  const paired=trials.filter(t=>Number.isFinite(t.stable));
+  const pairedMean=key=>mean(paired.map(t=>t[key]));
+  const comparison={n:paired.length,first:paired[0]?.date,last:paired.at(-1)?.date,
+    changed:paired.filter(t=>[...t.ids].sort().join()!==[...t.stableIds].sort().join()).length,
+    losses:paired.filter(t=>t.stable<t.top).length,stable:pairedMean('stable'),original:pairedMean('top'),lowVol:pairedMean('lowVol'),
+    pool:pairedMean('pool'),benchmark:pairedMean('benchmark'),wins:paired.filter(t=>t.stable>t.top).length,
+    cohorts:groups.map(group=>{
+      const common=group.filter(t=>Number.isFinite(t.stable));
+      return {n:common.length,delta:mean(common.map(t=>t.stable-t.top))};
+    })};
+  return {trials,comparison,possible:validation,ic:avg('ic'),top:avg('top'),pool:avg('pool'),lowVol:avg('lowVol'),benchmark:avg('benchmark'),
     spread:mean(trials.map(t=>t.top-t.pool)),wins:trials.filter(t=>t.top>t.pool).length,
     cohorts:groups.map((rows,offset)=>({offset,n:rows.length,first:rows[0]?.entry??null,last:rows.at(-1)?.exit??null,
       wins:rows.filter(t=>t.top>t.lowVol).length,delta:mean(rows.map(t=>t.top-t.lowVol))}))};
@@ -169,12 +212,16 @@ export function observation(snapshot,{rows,model,validation}){
   if(plan?.date!==date||!Array.isArray(plan.pool))throw Error('初筛日期不一致');
   const quotes=new Map(stocks.map(s=>[s.id,s])),pool=new Map(plan.pool.map(s=>[s.id,s]));
   const counts={pool:pool.size,features:0,quotes:0,risk:0,liquid:0};
-  const eligible=[],selected=new Set(leaders(rows).map(r=>r.id)),excluded=[];
+  const stable=stableLeaders(rows,model),stableById=new Map(stable.picks.map(r=>[r.id,r]));
+  const eligible=[],selected=new Set(leaders(rows).map(r=>r.id)),excluded=[],filtered=[],removed=[];
   for(const row of rows){
     const s=pool.get(row.id),q=quotes.get(row.id);
     if(!s||s.sector!==row.sector||!s.disclosed||s.disclosed>=date||s.disclosed!==row.disclosed||s.close!==row.close)continue;
     counts.features++;
-    const exclude=reason=>{if(selected.has(s.id))excluded.push({id:s.id,reason})};
+    const exclude=reason=>{
+      if(selected.has(s.id))excluded.push({id:s.id,reason});
+      if(stableById.has(s.id))removed.push({id:s.id,reason});
+    };
     if(!q||![q.close,q.low,q.amount,q.volume,q.turn].every(Number.isFinite)||q.low<=0||q.low>q.close||
        Math.abs(q.close-s.close)>.006||q.volume<=0||/ST|退|^[NC]/i.test(q.name)){
       exclude('行情或交易状态无法确认');continue;
@@ -186,13 +233,20 @@ export function observation(snapshot,{rows,model,validation}){
       continue;
     }
     counts.liquid++;
-    if(!selected.has(s.id))continue;
+    if(!selected.has(s.id)&&!stableById.has(s.id))continue;
     const contributions=row.raw.map((value,i)=>({name:factors[i],value,impact:row.x[i]*model.weights[i]}));
-    eligible.push({id:s.id,sector:s.sector,rank:counts.features,amount:q.amount/10000,turn:q.turn,low:q.low,
-      disclosed:s.disclosed,period:s.period,clear:plan.notices?.[s.id]==='clear',contributions});
+    const candidate={id:s.id,sector:s.sector,rank:counts.features,amount:q.amount/10000,turn:q.turn,low:q.low,
+      disclosed:s.disclosed,period:s.period,clear:plan.notices?.[s.id]==='clear',contributions};
+    if(selected.has(s.id))eligible.push(candidate);
+    if(stableById.has(s.id)){
+      const {scores,maxCorrelation}=stableById.get(s.id);
+      filtered.push({...candidate,scores,maxCorrelation});
+    }
   }
   const comparable=rows.length>=10&&counts.features===rows.length;
-  return {date,counts,model,validation,comparable,excluded:comparable?excluded:[],candidates:comparable?eligible:[]};
+  return {date,counts,model,validation,comparable,excluded:comparable?excluded:[],candidates:comparable?eligible:[],
+    stable:{ready:comparable&&stable.ready,limit:correlationLimit,candidates:comparable?filtered:[],
+      excluded:comparable?[...stable.rejected.filter(s=>selected.has(s.id)),...removed]:[]}};
 }
 
 const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');

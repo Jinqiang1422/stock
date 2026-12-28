@@ -34,6 +34,11 @@ const screenshots=resolve(root,'data/screenshots');
   await p.locator('h1').filter({hasText:'策略回测'}).waitFor();
   if(require('node:fs').existsSync(resolve(root,'data/backtest.json'))){
     await p.locator('.equity svg').waitFor();
+    if(require('../../data/backtest.json').robustness){
+      await p.locator('#robustCheck summary').click();
+      await p.locator('#robustCheck tbody tr').first().waitFor();
+      assert.match(await p.innerText('#robustCheck'),/盈利因子/);
+    }
     const study=require('../../data/backtest.json').policyStudy;
     if(study){
       await p.locator('.policy-samples summary').click();

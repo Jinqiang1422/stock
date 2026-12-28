@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {simulate,report,exitOrder,analyse} from '../src/model.mjs';
+import {simulate,report,exitOrder,analyse,selectPicks,adjusted} from '../src/model.mjs';
 import snapshot from './fixtures/market.mjs';
 
 const rows=Array.from({length:23},(_,i)=>[String(i),99,100,102,98,10000]);
@@ -33,10 +33,27 @@ test('同日双触按先止损，开盘越线按开盘成交，到期遇一字�
   assert.equal(simulate(rows.slice(0,22),20).reason,'open');
 });
 test('已平仓技术信号互不重叠，缺少风控快照时暂停精选',()=>{
-  const {trades}=analyse(snapshot.history.sh600000);
+  const {trades,withoutBest}=analyse(snapshot.history.sh600000);
+  const returns=trades.map(t=>t.next).sort((a,b)=>b-a);
+  assert.ok(Math.abs(withoutBest-returns.slice(1).reduce((a,b)=>a+b,0)/(returns.length-1))<1e-10);
   assert.ok(trades.length>=5);
   assert.ok(trades.every((t,i)=>!i || t.exit<trades[i-1].date));
   assert.deepEqual(report({...snapshot,plan:null}).picks,[]);
+});
+test('最佳一笔敏感性检查先剔除再限行业，公告、暂停和正式结果不受影响',()=>{
+  const plan={risk:{cap:15},notices:{a:'clear',b:'clear',c:'risk',d:'clear'}};
+  const ranking={ranked:['a','b','c','d'],analysis:{a:{sector:'1',withoutBest:0},b:{sector:'1',withoutBest:1},
+    c:{sector:'2',withoutBest:1},d:{sector:'3',withoutBest:null}}};
+  assert.deepEqual(selectPicks(plan,ranking,true),['b']);
+  assert.deepEqual(selectPicks(plan,ranking),['a','d']);
+  plan.risk.cap=0;
+  assert.deepEqual(selectPicks(plan,ranking,true),[]);
+});
+test('快速计算遇除权仍按信号时点复权，信号日之前的指标与复权后直接计算一致',()=>{
+  const bars=structuredClone(snapshot.history.sh600000);
+  bars.at(-8)[8]=bars.at(-9)[2]*.95;
+  const direct=analyse(adjusted(bars)),raw=analyse(bars);
+  for(const k of ['buy','ma5','ma20','gain','volRatio','atr','valid'])assert.equal(raw[k],direct[k]);
 });
 test('综合分与行业约束、公告缺失、风险公告和暂停开仓均有效',()=>{
   const data=structuredClone(snapshot);

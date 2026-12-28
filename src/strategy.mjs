@@ -57,12 +57,13 @@ export function shortlistForDate(date, values, reports, benchmark) {
   const risk=regime(benchmark,100*advances/market.length);
   const candidates=[];
   let quality=0, covered=0;
+  const oldest=new Date(Date.parse(date)-230*86400000).toISOString().slice(0,10);
   for (const row of market) {
     const {SECURITY_CODE:code,SECURITY_NAME_ABBR:name,BOARD_NAME:sector,PE_TTM:pe,CLOSE_PRICE:close,CHANGE_RATE:pct}=row;
     const id=(code.startsWith('6')?'sh':/^[489]/.test(code)?'bj':'sz')+code;
     // Date-only disclosures are usable from the following day, even when posted after close.
     const f=reports.get(code)?.find(item=>item.disclosed && item.disclosed<date && item.period<date);
-    if (!f || Date.parse(date)-Date.parse(f.period)>230*86400000) continue;
+    if (!f || f.period<oldest) continue;
     covered++;
     if (!name || /ST|退|^[NC]/i.test(name) || close<4 || pct<0.2 || pct>6 || !(row.FREE_SHARES_A>0)) continue;
     if (!(f.profit>0 && f.growth>0 && Number.isFinite(f.revenueGrowth) && f.revenueGrowth>=0 && f.cashPerShare>0 && pe>0 && pe<=60)) continue;
@@ -152,10 +153,10 @@ async function checkNotices(id,date,persist) {
   return noticeStatus(items,date);
 }
 
-export async function evaluateDay(plan,series,{persist=true,strict=true}={}) {
+export async function evaluateDay(plan,series,{persist=true,strict=true,includeRanking=false}={}) {
   const history={},notices={};
   let incomplete=false;
-  let missing=0;
+  let missing=0,ranking={analysis:{},ranked:[]};
   if (plan.risk.cap) {
     for (const {id,close} of plan.pool) {
       const rows=series.get(id)?.filter(row=>row[0]<=plan.date).slice(-280);
@@ -165,13 +166,15 @@ export async function evaluateDay(plan,series,{persist=true,strict=true}={}) {
       }
       history[id]=rows;
     }
-    const {ranked}=rank(plan,history);
-    for (const id of ranked) {
+    ranking=rank(plan,history);
+    for (const id of ranking.ranked) {
       try { notices[id]=await checkNotices(id,plan.date,persist); }
       catch (err) { incomplete=true; if (strict) throw Error(`${plan.date} ${id} ${err.message}`); }
     }
   }
-  return {plan:{...plan,notices,missing,incomplete,version:3},history};
+  const result={plan:{...plan,notices,missing,incomplete,version:3},history};
+  if(includeRanking)result.ranking=ranking;
+  return result;
 }
 
 export async function enrich(snapshot,persist=true) {
@@ -195,13 +198,13 @@ export async function enrich(snapshot,persist=true) {
   const quotes=new Map(snapshot.stocks.map(s=>[s.id,s]));
   for (const [id,rows] of Object.entries(inputs.history)) {
     const quote=quotes.get(id),bar=rows.at(-1);
-    if (!quote || [quote.open,quote.close,quote.high,quote.low].some((v,i)=>Math.abs(v-bar[i+1])>.006)) {
+    if (!quote || [quote.open,quote.close,quote.high,quote.low].some((v,i)=>!Number.isFinite(v)||Math.abs(v-bar[i+1])>.006)) {
       delete inputs.history[id];
       inputs.plan.missing++;
     }
   }
   if (inputs.plan.missing>plan.pool.length*0.2) throw Error('日线核验覆盖不足');
-  inputs.plan.incomplete ||= Boolean(plan.incomplete);
+  inputs.plan.incomplete ||= Boolean(plan.incomplete || inputs.plan.missing);
   return {...snapshot,...inputs};
 }
 
