@@ -31,6 +31,7 @@
 !/src/
 !/src/backtest.mjs
 !/src/snapshots.mjs
+!/src/dashboard.mjs
 !/src/evidence.mjs
 !/src/history.mjs
 !/src/pulse.mjs
@@ -60,6 +61,8 @@
 
 !/public/
 !/public/app.js
+!/public/positions.js
+!/public/research.js
 !/public/navigation.js
 !/public/ai-screen.js
 !/public/aistock4a.js
@@ -78,6 +81,7 @@
 !/tests/
 !/tests/strategy.test.mjs
 !/tests/snapshots.test.mjs
+!/tests/runtime.test.mjs
 !/tests/evidence.test.mjs
 !/tests/cloud.test.mjs
 !/tests/feishu.test.mjs

@@ -189,7 +189,11 @@ export function createAistock({market,positions,preview=false}){
     if(local&&status.running)return null;
     const url=preview||local?null:await open().catch(()=>null);
     if(!cache||cache.snapshot!==snapshot||Date.now()-cache.at>60000){
-      cache={snapshot,at:Date.now(),value:load(snapshot.stocks)};
+      const value=load(snapshot.stocks).catch(error=>{
+        if(cache?.value===value)cache=null;
+        throw error;
+      });
+      cache={snapshot,at:Date.now(),value};
     }
     const info=await cache.value;
     if(local)return status.running||snapshot!==market()?null:info;

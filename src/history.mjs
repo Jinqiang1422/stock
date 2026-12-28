@@ -8,7 +8,12 @@ const root = pathTo('data/replay');
 export async function readReplay(key) {
   return JSON.parse(gunzipSync(await readFile(`${root}/${key}.gz`)));
 }
-export async function cached(key, load) {
+const loading=new Map();
+export function cached(key,load){
+  if(!loading.has(key))loading.set(key,readOrSave(key,load).finally(()=>loading.delete(key)));
+  return loading.get(key);
+}
+async function readOrSave(key, load) {
   const file = `${root}/${key}.gz`;
   try { return await readReplay(key); }
   catch (error) { if (error.code !== 'ENOENT') throw error; }

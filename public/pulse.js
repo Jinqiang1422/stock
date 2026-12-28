@@ -18,7 +18,7 @@ function pulseStock(id){
   return `<div class="ps-stock"><b>${esc(sector.name)} · 行业第 ${i+1} / ${sector.leaders.length} 名 · ${s.role}　地位 ${s.score} 分</b>${pulseHint(pulseFactors.map((k,j)=>k+' '+(s.factors[j]??'—')).join('　')+'（有效权重 '+s.used+'%）')}</div>`;
 }
 function pulseMood(p){
-  const m=p.trend.at(-1),names=['昨涨停均涨幅','昨前百上涨率','涨停占比','炸板率','连板晋级率','市场上涨率','成交额变化','热门行业延续率'];
+  const m=p.trend.at(-1),names=['昨涨停均涨幅','昨前百上涨率','涨跌停中涨停占比','炸板率','连板晋级率','市场上涨率','成交额变化','热门行业延续率'];
   if(!m)return pulseHint('暂无可核验的市场截面。');
   const change=p.delta==null?'缺少可比数据':p.delta===0?'较昨日持平':`较昨日${p.delta>0?'升':'降'} ${Math.abs(p.delta)} 分`;
   return `<div class="ps-mood"><div><strong>${m.score??'—'}</strong> <b>${pulseBand(m.score)}</b>${pulseHint(change+(p.comparable?`<br>同口径 ${p.comparable.join(' → ')}`:''))}</div>
@@ -51,8 +51,9 @@ function pulseHealth(h){
 let psSelected='',psExpanded=false;
 function pulsePage(){
   const p=db.pulse;
-  $('#content').innerHTML=top('市场观察',db.date)+`<div class="ps-page"><div class="ps-intro"><span>连续 ${p.history} 个交易日 · ${p.total??'—'} 只股票　仅用于复盘，不改变精选和仓位</span>${p.history<22&&online?'<button class="link" id="psFill">补齐历史截面</button>':''}</div>
-    ${p.history<22?pulseHint('历史截面不足：行业需 10 日，新高分组需 22 日。'+(online?'可联网补齐最近 22 个交易日。':'请在联网版补齐历史。')):''}
+  $('#content').innerHTML=top('市场观察',db.date)+`<div class="ps-page"><div class="ps-intro">
+      <div><b>连续 ${p.history} 日 · ${p.total??'—'} 只股票</b><span>${p.history<22?'行业排名需 10 日，新高分组需 22 日。':'仅供复盘，不改变精选和仓位。'}</span></div>
+      ${p.history<22&&online?'<button class="link" id="psFill">补齐历史截面</button>':''}</div>
     <div class="ps-grid"><section class="surface"><h2>市场情绪</h2>${pulseMood(p)}</section><section class="surface"><h2>赚钱效应</h2>${pulseGroups(p)}</section></div>
     <section class="surface" id="psThemes"><div class="ps-head"><h2>市场主线</h2><button class="link" id="psMore"></button></div><div id="psTable"></div>
     <details><summary>行业排名与线索口径</summary>${pulseHint('按东方财富行业分组，每日至少 5 只。3 / 5 / 10 日行业等权复合收益减全市场等权复合收益，单位为百分点。综合分还考虑近 5 日跑赢天数、今日上涨率、成交额占比、涨停密度及近 10 日下跌后次日翻红率。阶段描述相对强弱，不是预测。')}${pulseHint('首位复现：当前地位榜首近 10 日进入行业涨幅前三的天数。财报为近 10 日内、今日之前已披露的最近一期；政策仅匹配已生效标题中的行业名，不表示存在因果关系。')}</details></section>

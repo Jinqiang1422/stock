@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import {stat} from 'node:fs/promises';
 import {gzip} from 'node:zlib';
 import {promisify} from 'node:util';
@@ -17,19 +18,51 @@ export async function revision(files,optional=false){
 }
 
 // Only the public HTML is shared. The JSON APIs always execute their own handlers.
-export function pageCache(files,render){
-  let current;
+export function pageCache(files,render,checkMs=0){
+  let current,checking;
   return async function page(snapshot,force=false){
-    const key=await revision(files,true);
+    if(!force&&current?.snapshot===snapshot&&performance.now()<current.until)return current.value;
+    if(!checking||force){
+      const check=revision(files,true).finally(()=>{if(checking===check)checking=null});
+      checking=check;
+    }
+    const key=await checking;
+    if(current?.key===key)current.until=performance.now()+checkMs;
     if(!force&&current?.key===key&&current.snapshot===snapshot)return current.value;
     const value=(async()=>{
       const html=Buffer.from(await render(snapshot));
       const gzip=await compress(html,{level:3});
-      return {html,gzip};
+      const etag='W/"'+createHash('sha256').update(html).digest('base64url')+'"';
+      return {html,gzip,etag};
     })();
-    current={snapshot,key,value};
+    current={snapshot,key,value,until:performance.now()+checkMs};
     try{return await value}
     catch(error){if(current?.value===value)current=null;throw error}
+  };
+}
+
+// A new market snapshot owns new caches. Never let an older failed request
+// delete a newer entry, and never evict work still in flight.
+export function requestCache(limit,ttl=Infinity){
+  const ready=new Map(),pending=new Map();
+  return function get(key,load){
+    const hit=ready.get(key);
+    if(hit){
+      ready.delete(key);
+      if(hit.until>performance.now()){
+        ready.set(key,hit);
+        return Promise.resolve(hit.value);
+      }
+    }
+    if(pending.has(key))return pending.get(key);
+    if(pending.size>=limit)return Promise.reject(Error('请求过多，请稍后重试'));
+    const job=Promise.resolve().then(load).then(value=>{
+      if(ready.size>=limit)ready.delete(ready.keys().next().value);
+      ready.set(key,{value,until:performance.now()+ttl});
+      return value;
+    }).finally(()=>pending.delete(key));
+    pending.set(key,job);
+    return job;
   };
 }
 

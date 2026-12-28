@@ -1,3 +1,5 @@
+import {createHash} from 'node:crypto';
+import {revision} from './snapshots.mjs';
 import {readReplay,valuations,sessions} from './history.mjs';
 import {periods,readJson,saveJson} from './research.mjs';
 import {pathTo} from './market.mjs';
@@ -11,11 +13,14 @@ function snapshot(data){
   const picks=data.strategy?.problem||data.plan?.incomplete?null:data.picks;
   return {date:data.date,picks,quotes:Object.fromEntries(data.stocks.map(s=>[s.id,[s.close,s.high,s.amount,s.volume]]))};
 }
+function accountKeys(date){
+  return periods(date).slice(0,4).map(period=>Date.parse(date)-Date.parse(period)>140*86400000
+    ?'accounts-'+period:'accounts-'+period+'-'+date);
+}
 async function accounts(date){
   const result=new Map();
-  for(const period of periods(date).slice(0,4)){
-    const settled=Date.parse(date)-Date.parse(period)>140*86400000;
-    const rows=await replay(settled?`accounts-${period}`:`accounts-${period}-${date}`);
+  for(const key of accountKeys(date)){
+    const rows=await replay(key);
     for(const [code,f] of rows||[]){
       const id=symbol(code);
       if(!result.has(id)&&f.disclosed&&f.disclosed<date&&Date.parse(date)-Date.parse(f.period)<=230*86400000)result.set(id,f);
@@ -39,9 +44,31 @@ async function collect(data,test){
   const dates=tail.at(-1)?.date===data.date&&tail.every((d,i)=>!i||d.date>tail[i-1].date)
     ?tail.map(s=>s.date):[data.date];
   const decisions=new Map((test?.decisions||[]).map(d=>[d.date,d.picks.map(p=>p.id)]));
+  const signals=[];
+  const curve=test?.curve||[];
+  for(let i=curve.length-1;i>0&&signals.length<20;i--){
+    const prev=curve[i-1],next=curve[i],ids=decisions.get(prev.date);
+    if(ids?.length&&next.date<=test.end&&prev.close>0&&next.close>0)signals.push({prev,next,ids});
+  }
+
+  // A missing historical file becoming available also invalidates the result.
+  const values=new Set([...dates,...signals.map(s=>s.next.date)]);
+  const files=[
+    ...['pulse','pulse-store','research','history'].map(name=>pathTo('src/'+name+'.mjs')),
+    ...dates.filter(day=>day!==data.date).map(archivePath),
+    ...[...values].map(day=>pathTo('data/replay/values-'+day+'.gz')),
+    ...accountKeys(data.date).map(key=>pathTo('data/replay/'+key+'.gz'))
+  ];
+  const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
+  const source=digest([data.date,data.stocks,current.picks,data.strategy?.policy?.events,dates,test]);
+  const signature=async()=>digest([source,await revision(files,true)]);
+  const file=pathTo('data/pulse-cache.json');
+  const [key,cached]=await Promise.all([signature().catch(()=>null),readJson(file).catch(()=>null)]);
+  if(key&&cached?.key===key&&cached.result?.date===data.date&&cached.digest===digest(cached.result))return cached.result;
+
   const days=[];
   // Stop at the first missing session; never join across a hole in the cache.
-  for(const date of dates.reverse()){
+  for(const date of dates.toReversed()){
     const values=await replay('values-'+date);
     if(!values?.length||values.some(v=>!v.TRADE_DATE.startsWith(date)))break;
     const stored=date===data.date?current:await archive(date);
@@ -53,10 +80,7 @@ async function collect(data,test){
   }
   if(!days.length)days.push(crossSection(data.date,data.stocks,current.picks));
   const signalReturns=[];
-  const curve=test?.curve||[];
-  for(let i=curve.length-1;i>0&&signalReturns.length<20;i--){
-    const prev=curve[i-1],next=curve[i],ids=decisions.get(prev.date);
-    if(!ids?.length||next.date>test.end||!(prev.close>0&&next.close>0))continue;
+  for(const {prev,next,ids} of signals){
     let day=days.find(d=>d.date===next.date);
     if(!day){
       const values=await replay('values-'+next.date);
@@ -68,29 +92,33 @@ async function collect(data,test){
     const stats=outcome(ids,day);
     signalReturns.push({date:prev.date,avg:stats?.n===ids.length?stats.avg:null,benchmark:100*(next.close/prev.close-1)});
   }
-  return {...observe(days,await accounts(data.date),data.strategy?.policy?.events),health:health(test,signalReturns)};
+  const financial=days.length>=10?await accounts(data.date):new Map();
+  const result={...observe(days,financial,data.strategy?.policy?.events),health:health(test,signalReturns)};
+  if(key&&key===await signature().catch(()=>null)){
+    await saveJson(file,{key,digest:digest(result),result}).catch(e=>console.warn('市场观察缓存写入失败',e.message));
+  }
+  return result;
 }
 
 // A normal page render (including --build) never needs the network. Only fetch
 // missing sessions on explicit request; valuations() reuses validated replay files.
-let latest;
 const pending=new Map();
+const collecting=new WeakMap();
 export function pulseSnapshot(data,test){
-  const key=[data.date,data.updated,JSON.stringify([test?.end,test?.trades,test?.decisions,test?.curve])].join('/');
-  if(latest?.key!==key){
-    const value=collect(data,test).catch(error=>{
-      console.warn('市场观察暂不可用',error.message);
-      if(latest?.key===key)latest=null;
-      return {date:data.date,history:0,sectors:[],trend:[],groups:[],health:null};
-    });
-    latest={key,value};
-  }
-  return latest.value;
+  const previous=collecting.get(data);
+  const key=JSON.stringify(test);
+  if(previous&&previous.key===key)return previous.value;
+  const value=collect(data,test).catch(error=>{
+    console.warn('市场观察暂不可用',error.message);
+    return {date:data.date,history:0,sectors:[],trend:[],groups:[],health:null};
+  }).finally(()=>{if(collecting.get(data)?.value===value)collecting.delete(data)});
+  collecting.set(data,{key,value});
+  return value;
 }
 export async function fillPulse(date){
   if(!pending.has(date))pending.set(date,(async()=>{
     const calendar=await sessions(date,22);
     for(const day of calendar.reverse())await valuations(day.date);
-  })().finally(()=>{latest=null;pending.delete(date)}));
+  })().finally(()=>{pending.delete(date)}));
   return pending.get(date);
 }

@@ -3,7 +3,7 @@ import {candles,plans,evaluateDay} from './strategy.mjs';
 import {download} from './history.mjs';
 import {pathTo} from './market.mjs';
 import {saveJson} from './research.mjs';
-import {reviewTrades,summarizeReviews} from './review.mjs';
+import {priceIndex,reviewTrades,summarizeReviews} from './review.mjs';
 
 const change=(value,base)=>100*(value/base-1);
 const percent=(count,total)=>total?100*count/total:null;
@@ -13,14 +13,14 @@ const capital=1_000_000;
 // today's exits to fund an order submitted at the previous close.
 export function portfolio(days,series,netTarget=false) {
   const positions=new Map(),trades=[],fills=[],recommendations=[],curve=[],decisions=[];
-  const bars=new Map([...series].map(([id,rows])=>[id,new Map(rows.map(row=>[row[0],row]))]));
+  const bars=priceIndex(series);
   let cash=capital,peak=capital,drawdown=0,equity=capital;
   let pending=[],unfilled=0,blocked=0,suspended=0;
   let matched=1;
   for (const day of days) {
     const {date,close,risk,picks}=day;
     for (const order of pending) {
-      const bar=bars.get(order.id)?.get(date);
+      const bar=bars(order.id).get(date);
       const fill=entry(bar,order.limit,order.previous);
       if (!fill) {
         unfilled++;
@@ -47,7 +47,7 @@ export function portfolio(days,series,netTarget=false) {
     }
     let invested=0;
     for (const p of positions.values()) {
-      const bar=bars.get(p.id).get(date);
+      const bar=bars(p.id).get(date);
       p.age++;
       if (!bar) suspended++;
       if (bar && p.age>1 && bar[8]>0 && Math.abs(bar[8]-p.mark)>.005) {
@@ -112,12 +112,13 @@ export function portfolio(days,series,netTarget=false) {
     fills.push({id:p.id,name:p.name,signal:p.signal,date:p.date,fill:p.fill,quantity:p.quantity,status:'open'});
   }
   const dates=days.map(day=>day.date);
-  const reviewed=reviewTrades(trades,series,dates);
+  const reviewed=reviewTrades(trades,bars,dates);
   trades.splice(0,trades.length,...reviewed);
-  const openReviews=reviewTrades([...positions.values()].map(p=>({id:p.id,name:p.name,signal:p.signal,date:p.date,fill:p.fill,quantity:p.quantity,status:'open'})),series,dates);
+  const openReviews=reviewTrades([...positions.values()].map(p=>({id:p.id,name:p.name,signal:p.signal,date:p.date,fill:p.fill,quantity:p.quantity,status:'open'})),bars,dates);
   const review={summary:summarizeReviews(reviewed),trades:reviewed,open:openReviews};
+  const closed=new Map(trades.map(t=>[t.signal+t.id,t]));
   for (const recommendation of recommendations) {
-    const trade=trades.find(item=>item.signal===recommendation.signalDate&&item.id===recommendation.id);
+    const trade=closed.get(recommendation.signalDate+recommendation.id);
     if (trade)Object.assign(recommendation,{status:'已平仓',filled:true,fill:trade.fill,exit:trade.exit,reason:trade.reason,net:trade.net});
   }
   const n=trades.length, wins=trades.filter(t=>t.net>0).length;

@@ -1,99 +1,82 @@
 import http from 'node:http';
-import {pageCache,acceptsGzip} from './src/snapshots.mjs';
+import {publish,pageFor,localTest} from './src/dashboard.mjs';
+import {requestCache,acceptsGzip} from './src/snapshots.mjs';
 import {createFlowMonitor} from './src/flow.mjs';
 import {createSequoia} from './src/sequoia.mjs';
-import {createCheckpoints,schedule} from './src/checkpoints.mjs';
+import {createCheckpoints} from './src/checkpoints.mjs';
 import {pulseSnapshot,fillPulse} from './src/pulse-store.mjs';
 import { createRadar } from './src/radar.mjs';
 import { research, screen, universe } from './src/research.mjs';
 import {aiScreen} from './src/ai-screen.mjs';
 import {evidence} from './src/evidence.mjs';
 import {createAistock} from './src/aistock4a.mjs';
-import {following} from './src/calendar.mjs';
 import {createMonitor} from './src/monitor.mjs';
 import {portfolioReview} from './src/portfolio.mjs';
 import {fiveMinuteBars} from './src/signals.mjs';
 import {nationalSnapshot,updateNational} from './src/national.mjs';
 import {createUnlocks} from './src/unlocks.mjs';
 import {makePush,encryptedStore} from './src/feishu.mjs';
-import {readFile,writeFile,rename} from 'node:fs/promises';
+import {readFile} from 'node:fs/promises';
 import {clock,refresh,daily,pathTo} from './src/market.mjs';
 import {adjusted,analyse,report} from './src/model.mjs';
 
-const raw=async file=>readFile(pathTo(file),'utf8');
-let data=report(JSON.parse(await raw('data/market.json'))), running, lastCheck=0;
-const cache=new Map();
-function publicData(d){
-  const {history,analysis,picks,stocks,plan,...rest}=d;
-  const selected=obj=>Object.fromEntries(picks.map(id=>[id,obj[id]]));
-  return {...rest,schedule,targetDate:following(d.date).toISOString().slice(0,10),picks,history:Object.fromEntries(picks.map(id=>[id,adjusted(history[id])])),analysis:selected(analysis),stocks,verified:Object.keys(history).length,qualified:Object.values(analysis).filter(x=>x?.eligible).length};
+function marketState(snapshot){
+  const data=report(snapshot);
+  const stocks=new Map();
+  for(const stock of data.stocks)stocks.set(stock.id,stock);
+  return {data,stocks,history:requestCache(96),reports:requestCache(80,60000)};
 }
-async function localTest(date){
-  const test=await raw('data/backtest.json').then(JSON.parse).catch(()=>null);
-  return test?.end<=date&&[2,3].includes(test.version)?test:null;
-}
-const assets=['index.html','style.css','app.js','national.js','pulse.js','flow.js','sequoia.js','ai-screen.js','aistock4a.js','navigation.js'].map(f=>'public/'+f);
-const pageFor=pageCache([...assets,'data/backtest.json','data/national.json'].map(pathTo),document);
-async function document(snapshot){
-  const [html,css,js,nationalJs,pulseJs,flowJs,sequoiaJs,aiJs,stageJs,navJs]=await Promise.all(assets.map(raw));
-  const backtest=await localTest(snapshot.date);
-  const national=await nationalSnapshot();
-  const page=publicData(snapshot);
-  page.pulse=await pulseSnapshot(snapshot,backtest);
-  if(national?.asOf<=snapshot.date)page.national=national;
-  if (backtest) page.backtest=backtest;
-  return html.replace('/*CSS*/',()=>css).replace('/*DATA*/',()=>JSON.stringify(page).replaceAll('<','\\u003c')).replace('/*NATIONAL*/',()=>nationalJs).replace('/*PULSE*/',()=>pulseJs).replace('/*FLOW*/',()=>flowJs).replace('/*JS*/',()=>[sequoiaJs,aiJs,stageJs,navJs,js].join('\n'));
-}
-let publishing=Promise.resolve();
-function publish(){
-  publishing=publishing.catch(()=>{}).then(async()=>{
-    const {html}=await pageFor(data,true);
-    await writeFile(pathTo('data/index.tmp'),html);
-    await rename(pathTo('data/index.tmp'),pathTo('index.html'));
-  });
-  return publishing;
-}
+let {data,stocks,history,reports}=marketState(JSON.parse(await readFile(pathTo('data/market.json'),'utf8')));
+let running,lastCheck=0;
+const statusCache=requestCache(1,250);
 async function refreshNational(force=false){
   const snapshot=await updateNational(data.date,force);
-  if(snapshot.asOf===data.date)await publish();
+  if(snapshot.asOf===data.date)await publish(data);
   return snapshot;
 }
 async function check(){
   if(running)return running;
   if(Date.now()-lastCheck<30000)return;
   running=refresh().then(async snapshot=>{
-    if(snapshot.date!==data.date || snapshot.updated!==data.updated || data.plan?.version!==3 || data.plan.incomplete || data.strategy.policy?.missing.length){data=report(snapshot);cache.clear();await publish()}
+    if(snapshot.date!==data.date||snapshot.updated!==data.updated||data.plan?.version!==3||
+       data.plan.incomplete||data.strategy.policy?.missing.length){
+      ({data,stocks,history,reports}=marketState(snapshot));
+      await publish(data);
+    }
     lastCheck=Date.now();
   }).finally(()=>{running=null});return running;
 }
-await publish();
-if(!process.argv.includes('--build')){
-  const preview = process.argv.includes('--preview');
-  const flow=preview?null:await createFlowMonitor({stocks:()=>data.stocks,universeDate:()=>data.date});
-  const push = preview ? async () => false : await makePush();
-  const sequoia=await createSequoia({preview,send:text=>push(data,'holdings',{text})}).catch(()=>null);
-  const radar = await createRadar({
-    storage:preview ? {load:async()=>null,save:async()=>{}} : encryptedStore(pathTo('data/radar.local')),
-    market:()=>data
-  }).catch(()=>null);
-  const reports = new Map();
-  const unlocks=createUnlocks();
-  const monitor=await createMonitor({
-    storage:preview ? {load:async()=>null,save:async()=>{}} : encryptedStore(pathTo('data/positions.local')),
-    marketDate:()=>data.date,getBars:fiveMinuteBars,marketCap:()=>data.strategy.cap,
-    notify:text=>push(data,'holdings',{text}),bound:()=>push(data,'bound'),stocks:()=>data.stocks
-  }).catch(()=>null);
-  const aistock=createAistock({market:()=>data,positions:()=>monitor?.positions(),preview});
+if(process.argv.includes('--build')){
+  await publish(data);
+}else{
+  const preview=process.argv.includes('--preview');
+  const storage=name=>preview?{load:async()=>null,save:async()=>{}}:encryptedStore(pathTo('data/'+name+'.local'));
+  // These initializers only read their own stores. Callbacks run after all
+  // services are ready, so a timer cannot see a partially loaded ledger.
   const deliver=()=>push(data).catch(()=>console.warn('飞书推送状态保存失败，请打开推送设置核对。'));
-  const checkpoints=preview?null:await createCheckpoints({
-    storage:encryptedStore(pathTo('data/checkpoints.local')),market:()=>data,
-    positions:()=>monitor?.positions()??null,watchIds:()=>radar?.watchIds()??[],
-    close:async day=>{
-      if(data.date!==day||data.plan?.version!==3||data.plan?.incomplete||data.strategy.policy?.missing.length)await check();
-      if(data.date===day)await deliver();
-      return data;
-    }
-  }).catch(()=>null);
+  const [flow,push,sequoia,radar,monitor,checkpoints]=await Promise.all([
+    preview?null:createFlowMonitor({stocks:()=>data.stocks,universeDate:()=>data.date}),
+    preview?async()=>false:makePush(),
+    createSequoia({preview,send:text=>push(data,'holdings',{text})}).catch(()=>null),
+    createRadar({storage:storage('radar'),market:()=>data}).catch(()=>null),
+    createMonitor({
+      storage:storage('positions'),marketDate:()=>data.date,getBars:fiveMinuteBars,
+      marketCap:()=>data.strategy.cap,notify:text=>push(data,'holdings',{text}),
+      bound:()=>push(data,'bound'),stocks:()=>data.stocks
+    }).catch(()=>null),
+    preview?null:createCheckpoints({
+      storage:storage('checkpoints'),market:()=>data,
+      positions:()=>monitor?.positions()??null,watchIds:()=>radar?.watchIds()??[],
+      close:async day=>{
+        if(data.date!==day||data.plan?.version!==3||data.plan?.incomplete||data.strategy.policy?.missing.length)await check();
+        if(data.date===day)await deliver();
+        return data;
+      }
+    }).catch(()=>null),
+    publish(data)
+  ]);
+  const unlocks=createUnlocks();
+  const aistock=createAistock({market:()=>data,positions:()=>monitor?.positions(),preview});
   const port=Number(process.env.PORT||5188);
   const server=http.createServer(async(req,res)=>{
     res.setHeader('X-Frame-Options','DENY');
@@ -109,6 +92,11 @@ if(!process.argv.includes('--build')){
         const compressed=acceptsGzip(req.headers['accept-encoding']);
         res.setHeader('Content-Type','text/html; charset=UTF-8');
         res.setHeader('Vary','Accept-Encoding');
+        res.setHeader('Cache-Control','private, no-cache');
+        res.setHeader('ETag',page.etag);
+        if(req.headers['if-none-match']===page.etag){
+          res.writeHead(304);res.end();return;
+        }
         if(compressed)res.setHeader('Content-Encoding','gzip');
         res.end(compressed?page.gzip:page.html);return;
       }
@@ -121,7 +109,7 @@ if(!process.argv.includes('--build')){
           const snapshot=data;
           if(input?.date!==snapshot.date)return send({problem:'收盘数据已更新，请刷新页面。'},409);
           if(!Array.isArray(input.ids)||!input.ids.length||input.ids.length>60||
-             input.ids.some(id=>!snapshot.stocks.some(s=>s.id===id)))return send({},400);
+             input.ids.some(id=>!stocks.has(id)))return send({},400);
           const [stage,sx]=await Promise.all([
             aistock({op:'summary'}).catch(()=>null),
             sequoia?.request({op:'status'}).catch(()=>null)
@@ -144,7 +132,8 @@ if(!process.argv.includes('--build')){
           try{
             await fillPulse(snapshot.date);
             const result=await pulseSnapshot(snapshot,await localTest(snapshot.date));
-            await publish();
+            if(snapshot!==data)return send({problem:'收盘数据已更新，请刷新页面。'},409);
+            await publish(snapshot);
             return send(result);
           }catch{return send({problem:'未补齐历史截面，请稍后重试。已下载的交易日会保留。'},503)}
         }
@@ -171,18 +160,18 @@ if(!process.argv.includes('--build')){
         }
         if(req.url==='/api/screen'){
           const snapshot = data;
-          const result = screen(snapshot,await universe(snapshot),input);
+          const rows=await universe(snapshot);
+          if(snapshot!==data)return send({problem:'收盘数据已更新，请刷新页面。'},409);
+          const result=screen(snapshot,rows,input);
           return send(result);
         }
         if(req.url==='/api/research'){
           const id = input?.id;
-          if(!data.stocks.some(s=>s.id===id))return send({},404);
-          const cached=reports.get(id);
-          if(cached?.date===data.date && cached.expires>Date.now())return send(await cached.value);
-          if(reports.size>=80)reports.delete(reports.keys().next().value);
-          const value=research(data,id);
-          reports.set(id,{date:data.date,expires:Date.now()+60000,value});
-          try{return send(await value)}catch(err){reports.delete(id);throw err}
+          if(!stocks.has(id))return send({},404);
+          const snapshot=data;
+          const result=await reports(id,()=>research(snapshot,id));
+          if(data!==snapshot)return send({problem:'收盘数据已更新，请刷新页面。'},409);
+          return send(result);
         }
         if(req.url==='/api/positions'){
           if(!monitor)return send({problem:'持仓解密失败，请使用原 Windows 账户启动看板。'},503);
@@ -201,20 +190,24 @@ if(!process.argv.includes('--build')){
         try{return send(await push(data,input.op,input))}catch{return send({problem:'无法保存本机加密配置，请检查系统权限及推送记录。'},503)}
       }
       if(req.url==='/api/flow'&&req.method==='GET')return send(flow?.status()??{active:false,warning:'预览模式不采集盘中资金。'});
-      if(req.url==='/api/status')return send({date:data.date,research:true,national:(await nationalSnapshot())?.updated});
+      if(req.url==='/api/status'){
+        const national=await statusCache('national',async()=>(await nationalSnapshot())?.updated);
+        return send({date:data.date,research:true,updated:data.updated,national});
+      }
       if(req.url==='/api/update'&&req.method==='POST'&&req.headers['x-local']==='1'){
         await check();await deliver();return send({date:data.date,updated:data.updated});
       }
       if(req.url.startsWith('/api/stock/')){
-        const id=req.url.slice(11),s=data.stocks.find(s=>s.id===id);
+        const id=req.url.slice(11),s=stocks.get(id);
         if(!s)return send({},404);
-        const date=data.date;
-        if(!cache.has(id)){
-          const bars=data.history[id]?adjusted(data.history[id]):await daily(id,date);
-          if(data.date!==date||Math.abs(bars.at(-1)[2]-s.close)>.006)throw Error('收盘数据不一致');
-          cache.set(id,{bars,date,analysis:analyse(bars)});
-        }
-        return send(cache.get(id));
+        const snapshot=data,{date}=snapshot;
+        const result=await history(id,async()=>{
+          const bars=snapshot.history[id]?adjusted(snapshot.history[id]):await daily(id,date);
+          if(!bars.length||Math.abs(bars.at(-1)[2]-s.close)>.006)throw Error('收盘数据不一致');
+          return {bars,date,analysis:analyse(bars)};
+        });
+        if(snapshot!==data)return send({},409);
+        return send(result);
       }
       send({},404);
     }catch(e){console.error(e.message);send({error:'数据暂不可用'},503)}
@@ -230,7 +223,7 @@ if(!process.argv.includes('--build')){
       void refreshNational().catch(err=>console.warn('国家队跟踪',err.message));
     }
   }
-  if(radar){void radar.tick();setInterval(radar.tick,30000)}
+  if(!preview&&radar){void radar.tick();setInterval(radar.tick,30000)}
   if(!preview && monitor){void monitor.tick();setInterval(monitor.tick,15000)}
   if(!preview){
     if(sequoia){

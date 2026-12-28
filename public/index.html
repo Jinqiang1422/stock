@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#f5f7fb">
+<meta name="theme-color" content="#f4f6f8">
 <title>知势 · A股每日精选</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Crect width='36' height='36' rx='10' fill='%233562f5'/%3E%3Cpath d='M6 24l8-11 6 6 10-11M20 8h10v10' fill='none' stroke='white' stroke-width='3'/%3E%3C/svg%3E">
 <style>/*CSS*/</style>
@@ -20,10 +20,35 @@
 <section class="market surface" id="market" aria-label="指数收盘行情"></section>
 <div id="stale"></div>
 <section id="content"></section>
-<footer><span><span data-i="info"></span> 仅供研究参考，评分不代表盈利概率。普通 A 股实行 T+1，买入当日不能卖出。</span><button data-action="method">数据来源与说明</button></footer>
+<footer><span><span data-i="info"></span> 仅供研究 · 评分不代表盈利概率 · 普通 A 股买入当日不可卖出</span><button data-action="method">数据来源与说明</button></footer>
 </main>
 <dialog id="modal"><div id="sheet"></div></dialog><div id="toast" role="status" hidden></div>
-<script>const db=/*DATA*/;</script>
-<script>(()=>{ 'use strict'; /*NATIONAL*/ /*PULSE*/ /*FLOW*/ /*JS*/ })();</script>
+<script type="application/json" id="snapshot">/*DATA*/</script>
+<script type="application/json" id="backtest">/*TEST*/</script>
+<script type="application/json" id="national">/*NATIONAL*/</script>
+<script>
+function readSnapshot(key){
+  const node=document.getElementById(key);
+  const data=JSON.parse(node.textContent);
+  node.remove();
+  return data;
+}
+const db=readSnapshot('snapshot');
+for(const key of ['backtest','national']){
+  Object.defineProperty(db,key,{
+    configurable:true,enumerable:true,
+    get(){return this[key]=readSnapshot(key)},
+    set(value){
+      document.getElementById(key)?.remove();
+      Object.defineProperty(this,key,{value,writable:true,enumerable:true,configurable:true});
+    }
+  });
+}
+db.stocks=db.stocks.map(([id,name,close,pct,amount,volume,turn,open,high,low])=>
+  ({id,name,close,pct,amount,volume,turn,open,high,low}));
+(()=>{ 'use strict'; /*JS*/
+route();
+})();
+</script>
 </body></html>
 

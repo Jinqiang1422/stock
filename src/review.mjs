@@ -1,12 +1,24 @@
 const move=(value,base)=>100*(value/base-1);
 
-function rowByDate(series,id){return new Map((series.get(id)||[]).map(row=>[row[0],row]));}
+// Build only the indexes actually queried during this simulation.
+export function priceIndex(series){
+  const indexed=new Map();
+  return id=>{
+    if(!indexed.has(id)){
+      const byDate=new Map();
+      for(const row of series.get(id)||[])byDate.set(row[0],row);
+      indexed.set(id,byDate);
+    }
+    return indexed.get(id);
+  };
+}
 function adjustCost(cost,row,previous){
   return row?.[8]>0&&previous&&Math.abs(row[8]-previous)>.005?cost*row[8]/previous:cost;
 }
 
 export function reviewTrade(trade,series,dates,holdingDays=20){
-  const rows=rowByDate(series,trade.id),entry=dates.indexOf(trade.date),exit=dates.indexOf(trade.exit);
+  const rows=(typeof series==='function'?series:priceIndex(series))(trade.id);
+  const entry=dates.indexOf(trade.date),exit=dates.indexOf(trade.exit);
   if(entry<0)return {...trade,review:{complete:false}};
   const end=Math.min(dates.length-1,entry+holdingDays-1),stop=exit<0?end:Math.min(exit,end);
   let cost=trade.fill,previous=null,mfe=-Infinity,mae=Infinity,postMfe=-Infinity,postMae=Infinity;
@@ -25,7 +37,8 @@ export function reviewTrade(trade,series,dates,holdingDays=20){
 }
 
 export function reviewTrades(trades,series,dates,holdingDays=20){
-  return trades.map(trade=>reviewTrade(trade,series,dates,holdingDays));
+  const lookup=typeof series==='function'?series:priceIndex(series);
+  return trades.map(trade=>reviewTrade(trade,lookup,dates,holdingDays));
 }
 
 export function summarizeReviews(trades){

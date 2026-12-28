@@ -14,14 +14,14 @@ export async function json(url){
   for(let i=0;i<3;i++){
     try{
       const res=await fetch(url,{signal:AbortSignal.timeout(9000)});
-      if(!res.ok)throw Error('HTTP '+res.status);
+      if(!res.ok){await res.body?.cancel();throw Error('HTTP '+res.status)}
       return await res.json();
     }catch(e){if(i===2)throw e; await pause((i+1)*650);}
   }
 }
 async function mapLimit(items,n,fn){
   let pos=0; const out=[];
-  await Promise.all(Array.from({length:n},async()=>{while(pos<items.length){const idx=pos++;out[idx]=await fn(items[idx]);await pause(130);}}));return out;
+  await Promise.all(Array.from({length:n},async()=>{while(pos<items.length){const idx=pos++;out[idx]=await fn(items[idx]);if(pos<items.length)await pause(130);}}));return out;
 }
 export async function intraday(id){
   const d=(await json(qq+'minute/query?code='+id)).data[id], q=d.qt[id];
@@ -35,12 +35,22 @@ export async function daily(id,date){
   if(bars.at(-1)?.[0]!==date)throw Error('缺少当日行情');
   return adjusted(bars.slice(-280));
 }
+// HTTP 200 can carry a cached empty list. Retry only the affected page.
+export async function quotePage(page,expected,load=json){
+  const url=sina+`getHQNodeData?page=${page}&num=100&sort=symbol&asc=1&node=hs_a&symbol=&_s_r_a=page`;
+  for(let attempt=0;attempt<3;attempt++){
+    const rows=await load(attempt?url+'&_='+Date.now()+'-'+attempt:url);
+    if(Array.isArray(rows)&&rows.length>=expected)return rows;
+    if(attempt<2)await pause(150*(attempt+1));
+  }
+  throw Error(`行情列表第 ${page} 页不完整`);
+}
 async function pool(){
   const count=Number(await json(sina+'getHQNodeStockCount?node=hs_a'));
   if(count<4000||count>15000||!Number.isInteger(count))throw Error('市场数量异常');
-  const pages=await mapLimit(Array.from({length:Math.ceil(count/100)},(_,i)=>i+1),4,i=>json(sina+`getHQNodeData?page=${i}&num=100&sort=symbol&asc=1&node=hs_a&symbol=&_s_r_a=page`));
+  const pages=await mapLimit(Array.from({length:Math.ceil(count/100)},(_,i)=>i+1),4,i=>quotePage(i,Math.min(100,count-(i-1)*100)));
   const stocks=pages.flat().filter(x=>/^(sh6|sz[03]|bj[498])\d{5}$/.test(x?.symbol)).map(x=>({id:x.symbol,name:x.name,close:+x.trade,pct:+x.changepercent,amount:Math.round(x.amount/10000),volume:+x.volume,turn:+x.turnoverratio,open:+x.open,high:+x.high,low:+x.low}));
-  if(new Set(stocks.map(s=>s.id)).size<count*.985)throw Error(`列表不完整 ${stocks.length}/${count}`);
+  if(new Set(stocks.map(s=>s.id)).size!==stocks.length||stocks.length<count*.985)throw Error(`列表不完整 ${stocks.length}/${count}`);
   return stocks;
 }
 export async function refresh(force=false,{persist=true}={}){

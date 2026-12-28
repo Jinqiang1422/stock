@@ -77,6 +77,16 @@ function selectPage(requested){
   return key;
 }
 
+function distribution(stocks){
+  const bins=Array(9).fill(0);
+  for(const {pct:x,volume} of stocks){
+    if(!(volume>0)||!Number.isFinite(x))continue;
+    const a=Math.abs(x);
+    bins[4+Math.sign(x)*(a>=5?4:a>=3?3:a>=1?2:1)]++;
+  }
+  return bins;
+}
+const breadthBins=distribution(db.stocks);
 function homeOverview(){
   const r=db.strategy,picked=db.picks.length,stale=old();
   const title=r.problem?'数据待核验':!r.cap?'暂停新增仓位':!picked?'暂无合格标的':`入选 ${picked} 只股票`;
@@ -84,27 +94,23 @@ function homeOverview(){
   const why=r.problem||(policyAdjusted?`${r.label}，新仓上限由 ${r.policy.baseCap}% 调至 ${r.cap}%`:
     r.reasons?.join('，')||(r.cap?`市场状态为${r.label}，实际仓位取决于入选数量和成交情况`:'本期不新增仓位'));
   const counts=[['估值样本',r.total],['价格与财报',r.quality],['行业合格',r.sectorPass],['正式入选',picked]];
-  // Distribution uses observed trades only, independently of the strategy valuation universe.
-  const bins=Array(9).fill(0);
-  for(const {pct:x,volume} of db.stocks){
-    if(!(volume>0)||!Number.isFinite(x))continue;
-    const a=Math.abs(x);
-    bins[4+Math.sign(x)*(a>=5?4:a>=3?3:a>=1?2:1)]++;
-  }
+  const bins=breadthBins;
   const sum=a=>a.reduce((x,y)=>x+y,0);
   const total=sum(bins),up=sum(bins.slice(5)),down=sum(bins.slice(0,4)),max=Math.max(1,...bins);
   const ticks=['≤−5','−5~−3','−3~−1','−1~0','平盘','0~1','1~3','3~5','≥5'];
   return `<div class="overview">
     <section class="surface decision ${picked?'':'plan-empty'}">
+      <svg class="contour" viewBox="0 0 400 200" preserveAspectRatio="none" aria-hidden="true">${Array.from({length:19},(_,i)=>`<path d="M0 ${158+i*5} C 110 ${240+i*4} 172 ${24+i*8} 274 ${86+i*5} S 380 ${86-i*5} 440 ${6-i*3}"/>`).join('')}</svg>
       <div class="overview-head"><span>${ico('shield',16)} ${stale?'历史策略':'正式策略'}</span><a href="#test" class="link">策略回测 ${ico('arrow',14)}</a></div>
       <div class="decision-title"><h2>${title}</h2>${!r.problem&&Number.isFinite(r.cap)?`<span>新仓上限 <b>${r.cap}%</b></span>`:''}</div>
       <p>${esc(why)}${/[。！？]$/.test(why)?'':'。'}${!r.cap&&!r.problem?'未排名。':''}</p>
-      ${r.problem?'':`<ol class="selection-steps">${counts.map(([label,n])=>`<li><span>${label}</span><strong>${Number.isFinite(n)?n.toLocaleString('zh-CN'):'—'}</strong></li>`).join('')}</ol>`}
+      ${r.problem?`<div class="pending-meta"><b>暂停生成候选</b><span>${db.date.slice(5)} · ${esc(db.updated?.slice(11,16)||'收盘')} 行情</span></div>`:`<ol class="selection-steps">${counts.map(([label,n])=>`<li><span>${label}</span><strong>${Number.isFinite(n)?n.toLocaleString('zh-CN'):'—'}</strong></li>`).join('')}</ol>`}
       ${r.cap&&!picked&&!r.problem?`<small>评分合格 ${r.ranked??'—'} 只 · 公告风险 ${r.alerts??'—'} 只 · 公告待核验 ${r.unknown??'—'} 只</small>`:''}
     </section>
     <section class="surface breadth">
-      <div class="overview-head"><h2>涨跌分布 <small>${db.date.slice(5)} 收盘 · %</small></h2><a href="#pulse" class="link">市场观察 ${ico('arrow',14)}</a></div>
+      <div class="overview-head"><h2>涨跌分布 <small>成交 ${total.toLocaleString("zh-CN")} 只 · %</small></h2><a href="#pulse" class="link">市场观察 ${ico('arrow',14)}</a></div>
       ${total?`<div class="breadth-line"><span class="down">下跌 <b>${down}</b></span><span>平盘 ${bins[4]}</span><span class="up">上涨 <b>${up}</b></span></div>
+      <div class="breadth-ratio" aria-hidden="true"><i style="flex:${down}"></i><i style="flex:${bins[4]}"></i><i style="flex:${up}"></i></div>
       <div class="breadth-bars" role="list" aria-label="有成交的 ${total} 只股票按涨跌幅分组，绝对值达到边界时归入较大档">
         ${bins.map((v,i)=>`<div role="listitem" style="--level:${100*v/max}%" class="${color(i-4)}" title="${ticks[i]}${i===4?'':'%'} · ${v} 只"><strong>${v}</strong><i style="height:${100*v/max}%"></i><small>${ticks[i]}</small></div>`).join('')}
       </div>`:'<p class="muted">本期缺少有效成交数据。</p>'}
