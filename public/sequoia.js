@@ -14,7 +14,7 @@ function sequoiaPage(){
   if(!online)return;
   const root=$('#sx');
   let active='all',state,filter='',size=40,timer;
-  const opNames={scan:'同步并校验行情',prepare:'准备 121 日行情',sync:'同步日线',backfill:'回填历史'};
+  const opNames={repair:'修复 Python 运行环境',scan:'同步并校验行情',validate:'校验最近收盘日',prepare:'准备 121 日行情',sync:'同步日线',backfill:'回填历史'};
   const providerName={tickflow:'TickFlow',baostock:'BaoStock',akshare:'AkShare',tushare:'Tushare Pro'};
   const options=(value,optional=false)=>(optional?'<option value="">无</option>':'')+state.providers.map(k=>`<option value="${k}" ${k===value?'selected':''}>${providerName[k]}</option>`).join('');
   async function request(op='status',extra={}){
@@ -53,7 +53,7 @@ function sequoiaPage(){
     const disabled=state.preview||state.busy?'disabled':'';
     const expanded=$('#sxSettings')?.open;
     root.innerHTML=`<section class="surface sxTop">
-      <div class="sxRow"><strong>${m?esc(m.day)+' 收盘 · '+providerName[m.source]+' · '+m.covered.toLocaleString()+' 只':'暂无行情结果'}</strong>
+      <div class="sxRow"><strong>${m?esc(m.day)+' 收盘 · '+(m.shared?'知势快照 + ':'')+providerName[m.source]+(m.shared?' 历史':'')+' · '+m.covered.toLocaleString()+' 只':'暂无行情结果'}</strong>
       <button class="primary" id="sxRun" ${locked}>立即扫描</button></div>
       <div class="sxRow"><span id="sxStatus" role="status"></span><span>${c.daily?'交易日 19:15 自动扫描':'手动扫描'} · ${c.notify==='off'?'推送已关':c.notify==='cards'?'飞书卡片':'飞书摘要'}</span></div>
       <details id="sxSettings" ${expanded?'open':''}><summary>行情源、历史维护与推送设置</summary>
@@ -65,8 +65,9 @@ function sequoiaPage(){
       <p>仅定时扫描会推送。摘要复用知势机器人，卡片及 Tushare 令牌在 data/sequoia/.env 配置。服务需保持运行。</p>
       <div class="sxTools"><label>维护数据源 <select id="sxSource">${options(c.source)}</select></label><button id="sxFill" class="link" ${locked}>回填历史</button><button id="sxSync" class="link" ${locked}>仅同步</button></div>
       <p>主备库分别维护，首次使用每个源时先回填。回填可能耗时较长，可切换页面。同步不会重算名单。</p></fieldset></details></section>
-      ${m&&m.day!==db.date?`<p class="warning">行情名单为 ${esc(m.day)}，看板快照为 ${esc(db.date)}，暂不混用两日价格。请刷新后核对。</p>`:''}
-      ${separate?'<p class="warning">本轮没有新行情，以下保留上次扫描。新公告仅在定向增发中展示。</p>':''}
+      ${m?.shared?`<p class="sxInfo">按知势收盘量价计算，历史截至前一交易日。未纳入 ${m.excluded?.length||0} 只有成交但历史或复权衔接未通过的股票。</p>`:''}
+      ${m&&m.day!==db.date?`<p class="warning">形态名单取自 ${esc(m.day)}，看板快照为 ${esc(db.date)}。日期不同，收盘价和涨跌幅列留空。</p>`:''}
+      ${separate?'<p class="warning">本轮未取得目标日行情。新公告仅在定向增发中展示，不计入形态重叠。</p>':''}
       <section class="surface list"><div class="sxTabs">${tabs.map(([k,label,list])=>`<button data-sx="${k}">${label} <b>${groups.find(g=>g.key===k)?.issues?'异常':list?.length??'—'}</b></button>`).join('')}</div>
       <div class="sxRow sxInfo"><span id="sxRule"></span><input type="search" id="sxFilter" placeholder="筛选名称或代码" aria-label="筛选扫描结果"></div>
       <div id="sxRows"></div></section>
@@ -84,7 +85,7 @@ function sequoiaPage(){
       $('#sxRows').innerHTML=rows.length?`<div class="scroll"><table><thead><tr><th>股票</th><th>收盘价</th><th>涨跌幅</th><th>命中条件</th><th>自选</th></tr></thead><tbody>${rows.slice(0,size).map(({id,s,title,stock})=>{
         const onlyNotice=separate&&active==='private_placement';
         const showQuote=!onlyNotice&&stock&&db.date===m?.day;
-        return `<tr><td>${stock?`<button data-action="stock" data-id="${id}">${esc(title)}<small>${s}</small></button>`:esc(title)+' '+s}</td>
+        return `<tr><td>${stock?`<button data-action="stock" data-id="${id}">${esc(title)}<small>${s}</small></button>`:esc(title)+' '+s}${stock?liveTag(id):''}</td>
         <td>${showQuote?fix(stock.close):'—'}</td><td class="${showQuote?color(stock.pct):''}">${showQuote?pct(stock.pct):'—'}</td>
         <td>${(onlyNotice?[active]:matches(s)).map(k=>'<span class="sxTag">'+labels[k]+'</span>').join('')}</td><td>${stock?star(id):'—'}</td></tr>`;
       }).join('')}</tbody></table></div>${rows.length>size?'<button id="sxMore" class="link">加载更多 · '+size+' / '+rows.length+'</button>':''}`:

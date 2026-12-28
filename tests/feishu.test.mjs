@@ -6,6 +6,12 @@ import data from './fixtures/market.mjs';
 const d=report(data),now=()=>d.date+'T16:00:00';
 const input={hook:'https://open.feishu.cn/open-apis/bot/v2/hook/00000000-0000-0000-0000-000000000000',secret:'sample-only'};
 function memory(){let value=null;return {load:async()=>value,save:async x=>{value=x}}}
+test('精选推送使用新版保护价和跟踪规则，不混入原版对照名单',()=>{
+ const msg=buildText({...d,strategy:{...d.strategy,originalPicks:['sh999999']}});
+ assert.match(msg,/2 倍 ATR/);
+ assert.match(msg,/跟踪启动价/);
+ assert.doesNotMatch(msg,/999999/);
+});
 test('只允许飞书自定义机器人地址；签名发送，不泄露密钥',async()=>{
  assert.equal(validConfig({...input,hook:input.hook.replace('.cn/','.cn.other/')}),false);
  assert.equal(validConfig({...input,hook:input.hook+'?x=1'}),false);

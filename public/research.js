@@ -110,7 +110,7 @@ function lab(){
     void pollRadar();return;
   }
   const id=studyId;
-  $('#labBody').innerHTML=`<div class="lab-row">${stockForm('查询')}<div class="lab-shortcuts">${[...new Set([...saved,...(radarState?.rows||[]).map(r=>r.id),...db.picks])].filter(k=>lookup[k]&&k!==id).slice(0,4).map(k=>`<button class="link" data-action="study" data-id="${k}">${name(k)}</button>`).join('')}</div></div><div id="studyEvidence">${evidenceSlot(id)}</div><div id="studyResult" aria-live="polite" class="lab-note">正在读取 ${labelStock(id)} 的财报、行情与公告…</div>`;
+  $('#labBody').innerHTML=`<div class="lab-row">${stockForm('查询')}<div class="lab-shortcuts">${[...new Set([...saved,...(radarState?.rows||[]).map(r=>r.id),...db.picks])].filter(k=>lookup[k]&&k!==id).slice(0,4).map(k=>`<button class="link" data-action="study" data-id="${k}">${name(k)}</button>`).join('')}</div></div>${liveTag(id)}<div id="studyEvidence">${evidenceSlot(id)}</div><div id="studyResult" aria-live="polite" class="lab-note">正在读取 ${labelStock(id)} 的财报、行情与公告…</div>`;
   bindSymbol(study);
   void attachEvidence($('#studyEvidence'));
   void loadUnlocks().then(()=>{
@@ -125,7 +125,7 @@ function metricList(pairs){return `<div class="stats">${pairs.map(([k,v])=>`<div
 function studyReport(r){
   const {stock:s,trend:t,valuation:v,financials,notices}=r;
   const f=financials[0], sim=t?.simulation;
-  const metrics=metricList([['收盘价（元）',fix(s.close)],['滚动市盈率',numberText(v?.pe,' 倍')],['近 20 日涨跌幅',yoy(t?.change20)],['近 60 日涨跌幅',yoy(t?.change60)]]);
+  const metrics=metricList([[s.traded===false?'无成交参考价（元）':'收盘价（元）',fix(s.close)],['滚动市盈率',numberText(v?.pe,' 倍')],['近 20 日涨跌幅',yoy(t?.change20)],['近 60 日涨跌幅',yoy(t?.change60)]]);
   const statements=financials.slice(0,5).map(row=>`<tr><td>${esc(row.period)}</td><td>${money(row.revenue)}</td><td>${yoy(row.revenueGrowth)}</td><td>${money(row.profit)}</td><td>${yoy(row.growth)}</td><td>${numberText(row.gross,'%')}</td><td>${numberText(row.cashPerShare)}</td></tr>`).join('');
   const news=notices?.slice(0,5).map(n=>`<div class="bulletin"><time>${esc(n.date)}</time>${n.url?`<a href="${esc(n.url)}" target="_blank" rel="noopener noreferrer">${esc(n.title)}</a>`:esc(n.title)}</div>`).join('');
   return `<div class="lab-row"><div class="line"><h2>${name(s.id)}</h2>${fullCode(s.id)}${star(s.id)}</div><div class="lab-shortcuts"><button class="link" data-action="stock" data-id="${s.id}">查看日线</button>${monitorButton(s.id)}</div></div>
@@ -135,7 +135,7 @@ function studyReport(r){
     ${f?`<div class="scroll"><table><thead><tr><th>报告期</th><th>营收</th><th>营收同比</th><th>归母净利</th><th>净利同比</th><th>毛利率</th><th>每股经营现金流（元）</th></tr></thead><tbody>${statements}</tbody></table></div>`:'<p class="lab-note">财务数据暂缺</p>'}
     <div class="study-grid"><section><h3>近期公告 <small>${esc(notices?.[0]?.source||'')}</small></h3>${news||`<p class="lab-note">${notices?'暂无公告':'公告源暂不可用'}</p>`}</section>
     <section><h3>单股策略回测</h3>${sim?`<p>${sim.start} 至 ${sim.end}</p>${sim.count?`<p>模拟 ${sim.count} 次，盈利 ${sim.wins} 次，累计净收益 <strong class="${color(sim.net)}">${pct(sim.net)}</strong>，已平仓净值最大回撤 ${pct(sim.drawdown)}。</p>`:'<p>区间内无模拟成交。</p>'}<p>单股技术信号，止盈 ${sim.hits} 次，止损 ${sim.stops} 次。持有上限 20 日，排除重叠交易，往返成本 0.15%。</p>`:'<p>日线不足，暂无法回测。</p>'}</section></div>
-    <p class="lab-note">收盘与日线来自新浪、腾讯，财报来自东方财富。估值来源为${esc(v?.source||'暂缺')}。${r.authorized?'同花顺已连接。':'可双击「登录同花顺.cmd」授权，同花顺估值及公告将优先使用。'}</p>`;
+    <p class="lab-note">收盘价与估值使用知势统一快照，财报来自东方财富。公告优先使用东方财富，缺失时尝试已授权的同花顺。</p>`;
 }
 function screening(){
   const fields=[['growth','归母净利同比 >（%）'],['pe','滚动市盈率 <（倍）'],['revenue','营收同比 ≥（%）'],['amount','成交额 ≥（亿元）']];
@@ -165,7 +165,7 @@ function screening(){
         target.innerHTML=`<div class="lab-row"><h2>符合条件 ${matches.length} 只</h2><span class="muted">${data.period} 财报 · 匹配 ${data.covered} / ${data.total} 只 · 东方财富</span></div>
           <div class="lab-note">${ready?`<label><input type="checkbox" id="skipUnlocks" ${hide?'checked':''}> 隐藏 30 日内有解禁安排的 ${matches.filter(s=>byId.has(s.id)).length} 只 · 显示 ${filtered.length} 只</label>　`:''}${unlockNote()}</div>
           <div class="scroll"><table><thead><tr><th>股票</th><th>收盘价</th><th>市盈率</th><th>净利同比</th><th>营收同比</th><th>成交额（亿）</th><th>最近解禁 / 占比</th><th>监控</th></tr></thead><tbody>
-          ${filtered.slice(0,limit).map(s=>`<tr><td>${learnButton(s.id)}</td><td>${fix(s.close)}</td><td>${fix(s.pe)}</td><td>${yoy(s.growth)}</td><td>${yoy(s.revenueGrowth)}</td><td>${fix(s.amount/10000)}</td><td>${byId.has(s.id)?unlockBrief(byId.get(s.id)):ready?'—':'待核实'}</td><td>${monitorButton(s.id)}</td></tr>`).join('')}</tbody></table></div>
+          ${filtered.slice(0,limit).map(s=>`<tr><td>${learnButton(s.id)}${liveTag(s.id)}</td><td>${fix(s.close)}</td><td>${fix(s.pe)}</td><td>${yoy(s.growth)}</td><td>${yoy(s.revenueGrowth)}</td><td>${fix(s.amount/10000)}</td><td>${byId.has(s.id)?unlockBrief(byId.get(s.id)):ready?'—':'待核实'}</td><td>${monitorButton(s.id)}</td></tr>`).join('')}</tbody></table></div>
           ${limit<filtered.length?'<button class="link lab-note" id="moreResults">显示更多</button>':''}`;
         if($('#skipUnlocks'))$('#skipUnlocks').onchange=e=>{hide=e.target.checked;limit=30;paint()};
         if($('#moreResults'))$('#moreResults').onclick=()=>{limit+=30;paint()};

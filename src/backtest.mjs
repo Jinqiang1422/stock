@@ -1,5 +1,5 @@
-import {entry,exitOrder,selectPicks,rules} from './model.mjs';
-import {candles,plans,evaluateDay} from './strategy.mjs';
+import {entry,exitOrder,swingExit,selectPicks,rules,swing} from './model.mjs';
+import {candles,plans,evaluateDay,screenPool} from './strategy.mjs';
 import {download} from './history.mjs';
 import {pathTo} from './market.mjs';
 import {saveJson} from './research.mjs';
@@ -11,7 +11,9 @@ const capital=1_000_000;
 
 // The daily decision is taken after marking the book. Never recycle proceeds from
 // today's exits to fund an order submitted at the previous close.
-export function portfolio(days,series,netTarget=false) {
+export function portfolio(days,series,options={}) {
+  const {dynamic=false,netTarget=false,fee=rules.fee}=typeof options==="boolean"?{netTarget:options}:options;
+  if(!Number.isFinite(fee)||fee<0)throw Error('往返成本必须为非负数');
   const positions=new Map(),trades=[],fills=[],recommendations=[],curve=[],decisions=[];
   const bars=priceIndex(series);
   let cash=capital,peak=capital,drawdown=0,equity=capital;
@@ -54,10 +56,10 @@ export function portfolio(days,series,netTarget=false) {
         // Approximate dividend reinvestment using the known ex-date reference price.
         p.cost*=bar[8]/p.mark;
       }
-      const exit=exitOrder(bar,p.cost,p.age,netTarget);
+      const exit=dynamic?swingExit(bar,p):exitOrder(bar,p.cost,p.age,netTarget,fee);
       const stake=p.quantity*p.fill;
       if (exit) {
-        const net=change(exit.sell,p.cost)-rules.fee;
+        const net=change(exit.sell,p.cost)-fee;
         cash+=stake*(1+net/100);
         const trade={id:p.id,name:p.name,signal:p.signal,date:p.date,fill:p.fill,quantity:p.quantity,
           exit:date,age:p.age,...exit,net};
@@ -101,7 +103,7 @@ export function portfolio(days,series,netTarget=false) {
       room-=budget;
     }
     const policy=[...new Set(risk.policy?.events.map(event=>event.kind))];
-    decisions.push({date,cap:risk.cap,baseCap:risk.policy?.baseCap,policy,ranked:day.ranked,picks,
+    decisions.push({date,cap:risk.cap,sectorTrial:Boolean(risk.trialSectors&&risk.cap),baseCap:risk.policy?.baseCap,policy,ranked:day.ranked,picks,
       orders:pending.map(p=>p.id),missing:day.missing});
   }
   for (const order of pending) {
@@ -122,7 +124,7 @@ export function portfolio(days,series,netTarget=false) {
     if (trade)Object.assign(recommendation,{status:'已平仓',filled:true,fill:trade.fill,exit:trade.exit,reason:trade.reason,net:trade.net});
   }
   const n=trades.length, wins=trades.filter(t=>t.net>0).length;
-  const hits=trades.filter(t=>t.reason==='profit').length,stops=trades.filter(t=>t.reason==='loss').length;
+  const hits=trades.filter(t=>t.reason==='profit'||t.reason==='trail').length,stops=trades.filter(t=>t.reason==='loss').length;
   const {net,benchmark}=curve.at(-1);
   return {version:2,start:days[0].date,end:days.at(-1).date,sessions:days.length,capital,net,benchmark,matched:change(matched,1),excess:net-benchmark,drawdown,
     flatDays:curve.filter(point=>point.exposure===0).length,meanExposure:curve.reduce((sum,p)=>sum+p.exposure,0)/days.length,
@@ -142,71 +144,124 @@ export function bookSummary(book){
     maxLossRun=Math.max(streak,maxLossRun);
   }
   const closed=trades.length,filled=closed+open;
-  return {net,matched,benchmark,drawdown,winRate,meanExposure,closed,open,filled,unfilled,blocked,
+  const elapsed=(Date.parse(book.end)-Date.parse(book.start))/86400000;
+  return {net,matched,benchmark,drawdown,winRate,meanExposure,closed,open,filled,unfilled,blocked,flatDays:book.flatDays,
+    annualized:elapsed>=90?100*((1+net/100)**(365/elapsed)-1):null,
+    overMatched:Number.isFinite(matched)?net-matched:null,worst:closed?Math.min(...trades.map(t=>t.net)):null,
     fillRate:percent(filled,filled+unfilled),maxLossRun:closed?maxLossRun:null,meanAge:closed?age/closed:null,
     payoff:wins&&losers?(gains/wins)/(losses/losers):null,profitFactor:losses?gains/losses:null};
+}
+
+function environment(book){
+  const groups=new Map();
+  const tags=new Map();
+  for(const d of book.decisions){
+    const tag=d.sectorTrial?'强行业试仓':d.cap===45?'常规':d.cap?'谨慎及政策试仓':'暂停';
+    tags.set(d.date,tag);
+    if(!groups.has(tag))groups.set(tag,{tag,days:0,signals:0,orders:0,closed:0,wins:0,sum:0});
+    const g=groups.get(tag);
+    g.days++;
+    if(d.picks.length)g.signals++;
+    g.orders+=d.orders.length;
+  }
+  for(const t of book.trades){
+    const g=groups.get(tags.get(t.signal));
+    g.closed++;
+    g.wins+=Number(t.net>0);
+    g.sum+=t.net;
+  }
+  return [...groups.values()].map(({sum,...g})=>({...g,average:g.closed?sum/g.closed:null}));
+}
+
+// The same admission tests feed all variants. Every book has independent cash,
+// positions, orders and exits, including the cost and split-period checks.
+export function compareBooks(screened,series){
+  function replayDays(limit,variant='picks'){
+    return screened.map(day=>{
+      const cap=limit(day.risk);
+      const picks=cap?day[variant].map(p=>({...p,weight:cap/rules.maxPicks})):[];
+      const risk={...day.risk,cap,trialSectors:cap&&day.risk.cap===cap?day.risk.trialSectors:undefined};
+      return {...day,risk,picks,ranked:cap?day.ranked:0,missing:cap?day.missing:0};
+    });
+  }
+  const days=replayDays(r=>r.cap),original=replayDays(r=>r.originalCap,'original');
+  const lowVol=replayDays(r=>r.originalCap,'unrestricted');
+  const filtered=replayDays(r=>r.cap,'robust');
+  const active={dynamic:true};
+  const result=portfolio(days,series,active),legacy=portfolio(original,series);
+  const baseline=bookSummary(result);
+  const differences=(before,after)=>after.flatMap((day,i)=>{
+    const ids=d=>d.picks.map(p=>p.id);
+    const a=ids(before[i]),b=ids(day);
+    return a.join()===b.join()?[]:[{date:day.date,before:a,after:b}];
+  });
+  result.comparison={
+    swing,original:bookSummary(legacy),lowVol:bookSummary(portfolio(lowVol,series)),
+    timing:bookSummary(portfolio(days,series)),current:baseline,
+    noTrial:bookSummary(portfolio(days.map(d=>d.risk.trialSectors?{...d,risk:{...d.risk,cap:0},picks:[]}:d),series,active)),
+    originalTrades:legacy.trades,originalDecisions:legacy.decisions,
+    environments:environment(result),originalEnvironments:environment(legacy),
+    changes:differences(original,days),
+    costs:[rules.fee,.30,.50].map(fee=>({fee,
+      original:fee===rules.fee?legacy.net:portfolio(original,series,{fee}).net,
+      current:fee===rules.fee?result.net:portfolio(days,series,{...active,fee}).net}))
+  };
+  result.curve.forEach((p,i)=>p.original=legacy.curve[i].net);
+  result.robustness={baseline,filtered:bookSummary(portfolio(filtered,series,active)),changes:differences(days,filtered)};
+  function comparison(limit){
+    const variant=replayDays(limit,'unrestricted');
+    const {net,drawdown,hits,stops,open,trades}=portfolio(variant,series,active);
+    const changed=variant.filter((day,i)=>day.risk.cap!==days[i].risk.cap).map(day=>day.date);
+    return {net,drawdown,hits,stops,open,closed:trades.length,changed};
+  }
+  result.technical=comparison(r=>r.policy.baseCap);
+  result.easingTrial=comparison(r=>r.policy.trialCap);
+  result.version=4;
+  result.policyStudy=screened.at(-1).risk.policy.study;
+  const alternative=portfolio(original,series,{netTarget:true});
+  result.netTarget={net:alternative.net,drawdown:alternative.drawdown,hits:alternative.hits,
+    stops:alternative.stops,timeout:alternative.timeout,closed:alternative.trades.length,
+    reached:alternative.trades.filter(t=>t.net>=10-1e-8).length,open:alternative.open};
+  if(days.length>=60){
+    const split=Math.floor(days.length/2);
+    const bounds=days.length===243?[0,81,162,243]:[0,split,days.length];
+    result.windows=bounds.slice(1).map((to,i)=>{
+      const from=bounds[i];
+      const robust=bookSummary(portfolio(filtered.slice(from,to),series,active));
+      const prior=bookSummary(portfolio(original.slice(from,to),series));
+      const {start,end,net,benchmark,drawdown,hits,stops,timeout,winRate,open,flatDays}=portfolio(days.slice(from,to),series,active);
+      return {start,end,net,benchmark,drawdown,hits,stops,timeout,winRate,open,flatDays,robust,original:prior};
+    });
+  }
+  return result;
 }
 
 export async function backtest(end,count=81) {
   if (!Number.isInteger(count)||count<2||count>243) throw Error('回测交易日数须在 2 至 243 之间');
   const list=await plans(end,count);
-  const ids=new Set(list.filter(day=>day.risk.policy.trialCap).flatMap(day=>day.pool.map(s=>s.id)));
+  // A policy-only replay can require the full pool even on a sector trial day.
+  const inputs=list.map(plan=>{
+    const r=plan.risk,policyCap=Math.max(r.policy.baseCap,r.policy.trialCap,r.originalCap);
+    const risk={...r,cap:Math.max(r.cap,policyCap),trialSectors:policyCap?undefined:r.trialSectors};
+    return {...plan,risk};
+  });
+  const ids=new Set(inputs.filter(day=>day.risk.cap).flatMap(day=>screenPool(day).map(s=>s.id)));
   const series=new Map();
   await download([...ids],async id=>{series.set(id,await candles(id,end))},3);
-  // Run the common stock screen once, then replay separate books under each exposure limit.
   const screened=[];
-  for (const plan of list) {
-    const risk={...plan.risk,cap:plan.risk.policy.trialCap};
-    const inputs=await evaluateDay({...plan,risk},series,{includeRanking:true});
-    const {ranking}=inputs;
-    const makePicks=robust=>selectPicks(inputs.plan,ranking,robust).map(id=>{
+  for(const [i,plan] of list.entries()){
+    const {plan:checked,ranking}=await evaluateDay(inputs[i],series,{includeRanking:true});
+    const formal={...checked,risk:plan.risk};
+    const makePicks=(source,robust=false,legacy=false)=>selectPicks(source,ranking,robust,legacy).map(id=>{
       const {name,close,sector}=plan.pool.find(s=>s.id===id);
-      const {score,buy}=ranking.analysis[id];
-      return {id,name,sector,previous:close,limit:buy,score};
+      const {score,buy,atr,atrPct}=ranking.analysis[id];
+      return {id,name,sector,previous:close,limit:buy,score,atr,atrPct};
     });
-    screened.push({date:plan.date,close:plan.close,risk:plan.risk,picks:makePicks(false),robust:makePicks(true),
-      ranked:ranking.ranked.length,missing:inputs.plan.missing});
+    screened.push({date:plan.date,close:plan.close,risk:plan.risk,picks:makePicks(formal),
+      original:makePicks(formal,false,true),unrestricted:makePicks(checked),robust:makePicks(formal,true),
+      ranked:ranking.ranked.length,missing:checked.missing});
   }
-  function replayDays(limit,variant='picks'){
-    return screened.map(day=>{
-      const cap=limit(day.risk);
-      const picks=cap?day[variant].map(p=>({...p,weight:cap/rules.maxPicks})):[];
-      return {...day,risk:{...day.risk,cap},picks,ranked:cap?day.ranked:0,missing:cap?day.missing:0};
-    });
-  }
-  const days=replayDays(risk=>risk.cap);
-  function comparison(limit){
-    const variant=replayDays(limit);
-    const {net,drawdown,hits,stops,open,trades}=portfolio(variant,series);
-    const changed=variant.filter((day,i)=>day.risk.cap!==days[i].risk.cap).map(day=>day.date);
-    return {net,drawdown,hits,stops,open,closed:trades.length,changed};
-  }
-  const result=portfolio(days,series);
-  const filtered=replayDays(risk=>risk.cap,'robust');
-  const idsOf=day=>day.picks.map(p=>p.id);
-  const changes=filtered.flatMap((day,i)=>{
-    const before=idsOf(days[i]),after=idsOf(day);
-    return before.join()===after.join()?[]:[{date:day.date,before,after}];
-  });
-  result.robustness={baseline:bookSummary(result),filtered:bookSummary(portfolio(filtered,series)),changes};
-  result.technical=comparison(risk=>risk.policy.baseCap);
-  result.easingTrial=comparison(risk=>risk.policy.trialCap);
-  result.version=3;
-  result.policyStudy=list.at(-1).risk.policy.study;
-  const alternative=portfolio(days,series,true);
-  result.netTarget={net:alternative.net,drawdown:alternative.drawdown,hits:alternative.hits,
-    stops:alternative.stops,timeout:alternative.timeout,closed:alternative.trades.length,
-    reached:alternative.trades.filter(t=>t.net>=10-1e-8).length,open:alternative.open};
-  if (days.length>=60) {
-    const split=Math.floor(days.length/2);
-    const windows=days.length===243 ? [days.slice(0,81),days.slice(81,162),days.slice(162)] : [days.slice(0,split),days.slice(split)];
-    result.windows=windows.map(window=>{
-      const offset=days.indexOf(window[0]);
-      const robust=bookSummary(portfolio(filtered.slice(offset,offset+window.length),series));
-      const {start,end,net,benchmark,drawdown,hits,stops,timeout,winRate,open,flatDays}=portfolio(window,series);
-      return {start,end,net,benchmark,drawdown,hits,stops,timeout,winRate,open,flatDays,robust};
-    });
-  }
+  const result=compareBooks(screened,series);
   await saveJson(pathTo('data/backtest.json'),result);
   return result;
 }

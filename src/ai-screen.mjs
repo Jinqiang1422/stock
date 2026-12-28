@@ -183,11 +183,11 @@ async function inputs(date,fill){
     !Number.isFinite(d.close)||d.close<=0||(i&&calendar[i-1].date>=d.date)))throw Error('基准日期或覆盖不足');
   return calendar;
 }
-async function build(date,calendar){
+async function build(date,calendar,section){
   const reports=await loadReports(calendar[lookback-1].date,date,true,readReplay);
   const days=[],window=[];
   for(let i=59;i<calendar.length;i++){
-    const d=calendar[i],values=await readReplay('values-'+d.date);
+    const d=calendar[i],values=d.date===date&&section?section:await readReplay('values-'+d.date);
     const changes=new Map(),seen=new Set();
     for(const v of values){
       if(!v.TRADE_DATE.startsWith(d.date)||seen.has(v.SECURITY_CODE))throw Error('历史截面日期或代码异常');
@@ -251,12 +251,12 @@ export function observation(snapshot,{rows,model,validation}){
 
 const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const fitFile=pathTo('data/ai-fit.json');
-async function signature(date,calendar){
-  const keys=['benchmark-'+date,...calendar.slice(59).map(d=>'values-'+d.date),
+async function signature(date,calendar,version){
+  const keys=['benchmark-'+date,...calendar.slice(59).filter(d=>!version||d.date!==date).map(d=>'values-'+d.date),
     ...reportKeys(calendar[lookback-1].date,date).map(r=>r.key)];
   const files=[...keys.map(k=>pathTo('data/replay/'+k+'.gz')),
     ...['ai-screen','strategy','research','history'].map(name=>pathTo('src/'+name+'.mjs'))];
-  return digest([date,calendar,await revision(files)]);
+  return digest([date,version,calendar,await revision(files)]);
 }
 
 // Only the public-data fit is persisted. Apply quote, liquidity and notice checks on every request.
@@ -274,24 +274,29 @@ export async function reuseFit(file,key,trainFit,verify){
 
 // Decompress and train off the main thread to keep intraday monitoring responsive.
 if(!isMainThread&&workerData?.aiScreen){
-  const {date,fill}=workerData;
+  const {date,fill,section,version}=workerData;
   try{
     const calendar=await inputs(date,fill);
-    const verify=()=>signature(date,calendar);
+    const verify=()=>signature(date,calendar,version);
     const key=await verify();
-    const result=await reuseFit(fitFile,key,()=>build(date,calendar),verify);
+    const result=await reuseFit(fitFile,key,()=>build(date,calendar,section),verify);
     parentPort.postMessage({result,key,calendar});
   }catch(e){parentPort.postMessage({problem:e.code==='ENOENT'?'本机历史不连续，需要补齐行情及财报。':'历史数据不足或校验未通过，请核对行情和财报。'})}
 }
 let cached;
-async function loadFit(date,fill){
+async function loadFit(snapshot,fill){
+  const {date}=snapshot,version=snapshot.unified?snapshot.updated:null;
   if(!fill&&cached?.date===date){
     const {key,calendar,result}=cached;
-    const current=await signature(date,calendar).catch(()=>null);
+    const current=await signature(date,calendar,version).catch(()=>null);
     if(current===key)return result;
   }
+  const section=snapshot.unified?snapshot.stocks.map(s=>({
+    SECURITY_CODE:s.id.slice(2),SECURITY_NAME_ABBR:s.name,TRADE_DATE:date,BOARD_NAME:s.sector,
+    CLOSE_PRICE:s.close,CHANGE_RATE:s.pct,PE_TTM:s.pe,FREE_SHARES_A:s.shares
+  })):null;
   const msg=await new Promise((resolve,reject)=>{
-    const worker=new Worker(new URL(import.meta.url),{workerData:{aiScreen:true,date,fill},execArgv:[]});
+    const worker=new Worker(new URL(import.meta.url),{workerData:{aiScreen:true,date,fill,section,version},execArgv:[]});
     worker.once('message',m=>m.result?resolve(m):reject(Error(m.problem)));
     worker.once('error',()=>reject(Error('本机模型运行失败')));
     worker.once('exit',()=>reject(Error('模型任务已退出')));
@@ -299,11 +304,10 @@ async function loadFit(date,fill){
   cached={date,...msg};
   return msg.result;
 }
-const pending=new Map();
+const pending=new WeakMap();
 export async function aiScreen(snapshot,fill=false){
-  const date=snapshot.date;
-  if(!pending.has(date)){
-    pending.set(date,loadFit(date,fill).finally(()=>pending.delete(date)));
+  if(!pending.has(snapshot)){
+    pending.set(snapshot,loadFit(snapshot,fill).finally(()=>pending.delete(snapshot)));
   }
-  return observation(snapshot,await pending.get(date));
+  return observation(snapshot,await pending.get(snapshot));
 }

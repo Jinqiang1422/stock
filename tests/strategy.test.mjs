@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {portfolio,bookSummary} from '../src/backtest.mjs';
-import {regime,shortlistForDate,noticeStatus,rawBars} from '../src/strategy.mjs';
+import {portfolio,bookSummary,compareBooks} from '../src/backtest.mjs';
+import {regime,shortlistForDate,noticeStatus,rawBars,swingRisk} from '../src/strategy.mjs';
 import {adjusted} from '../src/model.mjs';
 
 const index=Array.from({length:60},(_,i)=>3000+10*i);
@@ -61,6 +61,38 @@ test('未触价、停牌、期末持仓及缺价逐项记录，未平仓不计�
 test('策略对照按已完成委托计算成交率，平仓盈亏比分开处理',()=>{
   const s=bookSummary({trades:[-2,-4,9,0,-3].map(net=>({net,age:3})),open:1,unfilled:2,blocked:7});
   assert.deepEqual([s.meanAge,s.fillRate,s.maxLossRun,s.profitFactor,s.payoff],[3,75,2,1,3]);
+});
+
+test('试仓须市场回暖且行业强度持续，急跌、收紧、缺源、未来截面均不能放宽',async()=>{
+  const risk={cap:0,last:101,average:100,breadth:55,daily:0,week:1,reasons:[],policy:{missing:[]}};
+  const pool=[{sector:'甲',strength:1.5,sectorBreadth:70},{sector:'乙',strength:2,sectorBreadth:69}];
+  const prior=['d1','d2','d3','d4'];
+  const trial=(r={},dates=prior,value=.5)=>swingRisk({date:'d5',risk:{...risk,...r},pool},dates,
+    async()=>new Map([['甲',{size:5,strength:value}]]));
+  const opened=await trial();
+  assert.equal(opened.cap,15);
+  assert.equal(opened.originalCap,0);
+  assert.deepEqual(opened.trialSectors.map(s=>s.sector),['甲']);
+  for(const r of [{daily:-2,cap:45},{week:-3},{breadth:54.9},{last:100},{week:0},
+      {policy:{missing:['证监会']}},{policy:{tightening:true,missing:[]}}])assert.equal((await trial(r)).cap,0);
+  assert.equal((await trial({},prior,.1)).cap,0);
+  await assert.rejects(trial({},['d2','d3','d4','d5']));
+});
+test('组合按信号独立撮合，原版固定止盈与新版跟踪平仓互不影响，成本不跨组合',()=>{
+  const list=[...days,{...days[2],date:'d3'}].map((d,i)=>{
+    const picks=i?[]:[{...pick,atr:1}];
+    return {...d,picks,robust:picks,original:picks,unrestricted:picks,
+      risk:{cap:45,originalCap:45,policy:{baseCap:45,trialCap:45,events:[]}}};
+  });
+  const series=new Map([[pick.id,[['d1',100,100,101,98,1],['d2',100,111,112,99,1],['d3',106,107,108,105,1]]]]);
+  const b=compareBooks(list,series),c=b.comparison;
+  assert.equal(b.trades[0].reason,'trail');
+  assert.equal(b.trades[0].sell,106);
+  assert.equal(c.originalTrades[0].sell,110);
+  assert.ok(c.costs[2].current<c.costs[0].current);
+  assert.equal(b.net,portfolio(list,series,{dynamic:true}).net);
+  assert.equal(c.original.net,portfolio(list,series).net);
+  assert.throws(()=>portfolio(list,series,{fee:-1}));
 });
 
 import {classifyPolicy,exchangeList,policyTiming,policyStudy} from '../src/policy.mjs';

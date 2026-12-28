@@ -1,20 +1,24 @@
 """Local subprocess bridge. Only tagged JSON events reach the dashboard."""
 import argparse
 import gc
+import gzip
 import json
 import logging
+import math
 import os
 import re
 import sqlite3
 import tempfile
 from contextlib import closing, contextmanager
+from datetime import date
 from pathlib import Path
+from types import SimpleNamespace
 
 import pandas as pd
 
 from dotenv import load_dotenv
 from sequoia_x.core.config import DATA_PROVIDERS, Settings
-from sequoia_x.data.engine import DataEngine, shanghai_today
+from sequoia_x.data.engine import A_SHARE_CLOSE, DataEngine, shanghai_now, shanghai_today
 from sequoia_x.data.providers.base import ProviderError
 from sequoia_x.data.selection import select_daily_engine
 from sequoia_x.notify.feishu import FeishuNotifier
@@ -55,6 +59,83 @@ def observe(cls):
         logger.removeHandler(issues)
 
 
+def shared_close(settings, root):
+    """Use the same completed session as the dashboard. TickFlow supplies history only."""
+    if settings.data_provider != "tickflow":
+        return None
+    data = json.loads((root / "market.json").read_text(encoding="utf-8"))
+    day = data["date"]
+    now = shanghai_now()
+    if (not data.get("unified") or day != now.date().isoformat() or now.time() < A_SHARE_CLOSE
+            or data["plan"]["date"] != day or len(data["stocks"]) < 4000):
+        return None
+
+    def replay(key):
+        with gzip.open(root / "replay" / (key + ".gz"), "rt", encoding="utf-8") as f:
+            return json.load(f)
+
+    calendar = replay("benchmark-" + day)
+    previous = calendar[-2]["date"]
+    if calendar[-1]["date"] != day or previous >= day:
+        return None
+    prior = {v["SECURITY_CODE"]: v["CLOSE_PRICE"] for v in replay("values-" + previous)
+             if v["TRADE_DATE"].startswith(previous)}
+    path = Path(settings.database_path()).resolve()
+    if not path.is_file():
+        return None
+    # A local bridge never advances the provider's checkpoint. Catch up any
+    # missing previous session through the normal provider before bridging.
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        count = db.execute("SELECT COUNT(*) FROM stock_daily WHERE date=?", (previous,)).fetchone()[0]
+    if count < len(data["stocks"]) * .98:
+        emit(step="validate")
+        if not select_daily_engine(settings, target=date.fromisoformat(previous), only="tickflow"):
+            return None
+
+    active = {s["id"][2:]: s for s in data["stocks"] if s.get("traded")}
+    if len(active) < len(data["stocks"]) * .98:
+        return None
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        anchors = dict(db.execute("SELECT symbol,close FROM stock_daily WHERE date=?", (previous,)))
+        seasoned = set(r[0] for r in db.execute(
+            "SELECT symbol FROM stock_daily WHERE date<=? GROUP BY symbol HAVING COUNT(*)>=120", (previous,)))
+        listings = dict(db.execute("SELECT symbol,listed_on FROM stock_instrument"))
+    bars = {}
+    for code, s in active.items():
+        bar = shared_bar(s, prior.get(code), anchors.get(code), day)
+        if bar:
+            bars[code] = bar
+    for exchange in ("sh", "sz", "bj"):
+        codes = {code for code, s in active.items() if s["id"].startswith(exchange)}
+        old = {code for code in codes if not listings.get(code) or listings[code] <= calendar[-121]["date"]}
+        if (not codes or len(codes.intersection(bars)) < len(codes) * max(.98, settings.data_min_daily_coverage)
+                or len(old.intersection(seasoned)) < len(old) * settings.data_min_daily_coverage):
+            return None
+    return SimpleNamespace(
+        source="tickflow", trade_date=date.fromisoformat(day), db_path=str(path), previous=previous,
+        shared=bars, excluded=sorted(active.keys() - bars.keys()), updated=data["updated"],
+        get_local_symbols=lambda: list(bars),
+        get_instrument=lambda code: SimpleNamespace(name=active[code]["name"]) if code in active else None,
+        get_circulating_market_caps=lambda codes: {
+            code: active[code]["shares"] * active[code]["close"] for code in codes if active[code].get("shares")})
+
+
+def shared_bar(stock, prior, adjusted, day):
+    # Do not infer a corporate-action factor or carry a suspended price forward.
+    if not stock.get("traded") or prior != stock.get("previous"):
+        return None
+    values = [prior, adjusted, stock["close"], stock["high"], stock["open"], stock["low"],
+              stock["volume"], stock["amountYuan"]]
+    if not all(isinstance(x, (int, float)) and math.isfinite(x) and x > 0 for x in values):
+        return None
+    if (stock["low"] > min(stock["open"], stock["close"]) or
+            stock["high"] < max(stock["open"], stock["close"]) or
+            abs(100 * (stock["close"] / prior - 1) - stock["pct"]) > .0001):
+        return None
+    return (day, *(adjusted if x == prior else x * adjusted / prior for x in values[2:6]),
+            stock["volume"], stock["amountYuan"])
+
+
 class ScanWindow:
     """Share one read across strategies without sharing mutable indicator columns."""
     def __init__(self, engine, symbols, folder):
@@ -63,6 +144,8 @@ class ScanWindow:
         self.get_circulating_market_caps = engine.get_circulating_market_caps
         self.get_instrument = engine.get_instrument
         self.frames = {}
+        shared = getattr(engine, "shared", None)
+        end = engine.previous if shared else self.trade_date.isoformat()
         self.db_path = str(Path(folder) / "strength.db")
         # RPS reads SQLite directly. Only symbols trading on the validated day
         # can enter its latest-date ranking. Keep 121 actual bars per symbol,
@@ -73,8 +156,12 @@ class ScanWindow:
                 cursor = db.execute(
                     "SELECT date,close,high,open,low,volume,turnover FROM stock_daily "
                     "WHERE symbol=? AND date<=? ORDER BY date DESC LIMIT ?",
-                    (symbol, self.trade_date.isoformat(), RpsBreakoutStrategy.rps_period + 1))
+                    (symbol, end, RpsBreakoutStrategy.rps_period + (0 if shared else 1)))
                 rows = cursor.fetchall()[::-1]
+                if shared:
+                    if not rows or rows[-1][0] != end:
+                        raise ValueError("历史行情衔接失败")
+                    rows.append(shared[symbol])
                 self.frames[symbol] = pd.DataFrame(rows, columns=[c[0] for c in cursor.description])
                 rps.executemany("INSERT INTO stock_daily VALUES (?,?,?,?)",
                                 ((symbol, *row[:3]) for row in rows))
@@ -113,12 +200,54 @@ def run_strategy(cls, engine, settings, notify):
     return group
 
 
+def select_market(settings, last_day=None):
+    try:
+        return select_daily_engine(settings), ""
+    except ProviderError as exc:
+        detail = str(exc)
+    if "回填" in detail:
+        return None, "历史行情不足，请先回填所选数据源"
+    reason = "行情同步或覆盖校验未通过"
+    if "时间预算" in detail:
+        reason = "行情源响应超时"
+    elif "访问被拒绝" in detail:
+        reason = "行情源拒绝访问，请检查授权"
+    elif "有效成交行情" in detail:
+        reason = "尚未取得目标日的有效日线"
+
+    # A delayed close can still have filled intervening sessions. Only a manual
+    # scan can advance to one of those days, subject to the full upstream checks.
+    now = shanghai_now()
+    if (last_day is None or settings.provider_order() != ["tickflow"]
+            or now.time() < A_SHARE_CLOSE or now.weekday() >= 5):
+        return None, reason
+    path = Path(settings.database_path()).resolve()
+    if not path.is_file():
+        return None, reason
+    try:
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+            latest = db.execute("SELECT MAX(date) FROM stock_daily").fetchone()[0]
+        if not latest or latest >= now.date().isoformat():
+            return None, reason
+        note = f"{now.date()} {reason}，本地日线截至 {latest}"
+        if latest <= last_day.isoformat():
+            return None, note
+        emit(step="validate")
+        engine = select_daily_engine(settings, target=date.fromisoformat(latest))
+        if engine:
+            return engine, note + "，已按该日重新扫描"
+    except (ProviderError, sqlite3.Error, ValueError):
+        pass
+    return None, reason + "，未取得更新且通过校验的日线"
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("op", choices=["scan", "sync", "backfill"])
     parser.add_argument("source", choices=DATA_PROVIDERS)
     parser.add_argument("--fallbacks", nargs="*", choices=DATA_PROVIDERS, default=[])
     parser.add_argument("--cards", action="store_true")
+    parser.add_argument("--last-day", type=date.fromisoformat)
     args = parser.parse_args()
     load_dotenv(".env")
     if "tushare" in (args.source, *args.fallbacks) and not os.getenv("TUSHARE_TOKEN", "").strip():
@@ -136,14 +265,13 @@ def main():
         emit(done=True, day=engine.trade_date.isoformat() if engine else None)
         return 0
 
-    engine = None
-    problem = ""
     try:
-        engine = select_daily_engine(settings)
-    except ProviderError as exc:
-        problem = "行情覆盖或历史校验未通过，请确认数据源可用并回填历史"
-        if "回填" in str(exc):
-            problem = "历史行情不足，请先回填所选数据源"
+        engine = shared_close(settings, Path(__file__).resolve().parents[1] / "data")
+    except (ProviderError, OSError, sqlite3.Error, ValueError, KeyError, IndexError, TypeError):
+        engine = None
+    problem = ""
+    if not engine:
+        engine, problem = select_market(settings, None if args.cards else args.last_day)
     groups = []
     symbols = []
     if engine:
@@ -168,6 +296,7 @@ def main():
     emit(done=True, problem=problem, report=dict(
         day=engine.trade_date.isoformat() if engine else None,
         noticeDay=shanghai_today().isoformat(),
+        shared=getattr(engine, "updated", None), excluded=getattr(engine, "excluded", []),
         source=engine.source if engine else None, covered=len(symbols), groups=groups, names=names))
     return int(bool(problem))
 

@@ -1,10 +1,54 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {EventEmitter} from 'node:events';
+import {PassThrough} from 'node:stream';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
-import {createSequoia,settings} from '../src/sequoia.mjs';
+import {createSequoia,execute,settings} from '../src/sequoia.mjs';
+
+const scan={op:'scan',source:'tickflow',fallbacks:[],cards:true};
+function processStub({code,stdout='',stderr='',killed=false}){
+  const child=Object.assign(new EventEmitter(),{stdout:new PassThrough(),stderr:new PassThrough(),killed});
+  setImmediate(()=>{
+    child.stdout.end(stdout);
+    child.stderr.end(stderr);
+    setImmediate(()=>child.emit('close',code));
+  });
+  return child;
+}
+test('repair a missing interpreter once, only before the first scan event',async()=>{
+  const steps=[],args=[];
+  const options={
+    launch:(_,command)=>{
+      args.push(command);
+      return processStub(args.length===1?{code:103}:{code:0,stdout:'@sequoia {"step":"scan"}\n@sequoia {"done":true}\n'});
+    },
+    repair:async()=>steps.push('repaired')
+  };
+  assert.deepEqual(await execute(scan,s=>steps.push(s),options),{done:true});
+  assert.deepEqual(steps,['repair','repaired','scan']);
+  assert.equal(args.length,2);
+  assert.deepEqual(args[0],args[1]);
+  let repairs=0;
+  const failed={launch:()=>processStub({code:103}),repair:async()=>repairs++};
+  await assert.rejects(execute(scan,()=>{},failed),/运行时已失效/);
+  assert.equal(repairs,1);
+});
+test('never replay a started scan or expose subprocess details in diagnostics',async()=>{
+  let repairs=0;
+  for(const [failure,expected] of [
+    [{code:103,stdout:'@sequoia {"step":"rps"}\n'},/退出码 103/],
+    [{code:1,stderr:'ModuleNotFoundError: secret\n'},/依赖/],
+    [{code:1,killed:true},/超时/],
+    [{code:1,stderr:'secret'},/退出码 1/]
+  ]){
+    await assert.rejects(execute(scan,()=>{},{launch:()=>processStub(failure),repair:async()=>repairs++}),
+      e=>expected.test(e.message)&&!e.message.includes('secret'));
+  }
+  assert.equal(repairs,0);
+});
 
 const config={source:'tickflow',fallbacks:['baostock','akshare'],daily:true,notify:'dashboard'};
 const day='2026-12-22';
@@ -46,8 +90,24 @@ test('daily job is reserved once per trading day across restart, manual scans ne
   const again=await createSequoia(opts);
   await again.tick();
   assert.equal(calls.length,2);
+  assert.equal(calls[1].lastDay,undefined);
   assert.equal(sent.length,1);
   assert.deepEqual(calls[0].fallbacks,config.fallbacks);
+});
+test('a manual catch-up scan keeps current disclosures separate from prior prices',async t=>{
+  const {opts,sent}=await fixture(t);
+  const s=await createSequoia(opts);
+  await s.request({op:'scan'});await done(s);
+  const next=await createSequoia({...opts,run:async job=>{
+    assert.equal(job.lastDay,day);
+    return {problem:'目标日无有效日线',report:{...result.report,day:'2026-12-23',noticeDay:'2026-12-24'}};
+  }});
+  await next.request({op:'scan'});
+  const st=await done(next);
+  assert.equal(st.market.day,'2026-12-23');
+  assert.equal(st.notice.marketDay,null);
+  assert.equal(st.notice.day,'2026-12-24');
+  assert.equal(sent.length,0);
 });
 test('maintenance and partial failure preserve the valid market report',async t=>{
   const {opts}=await fixture(t);

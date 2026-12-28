@@ -27,6 +27,7 @@
 !/scripts/sequoia.py
 !/scripts/setup-aistock4a.py
 !/scripts/aistock4a.py
+!/scripts/stage_market.py
 
 !/src/
 !/src/backtest.mjs
@@ -47,6 +48,7 @@
 !/src/flow.mjs
 !/src/sequoia.mjs
 !/src/model.mjs
+!/src/swing-track.mjs
 !/src/ai-screen.mjs
 !/src/aistock4a.mjs
 !/src/monitor.mjs
@@ -61,6 +63,7 @@
 
 !/public/
 !/public/app.js
+!/public/live.js
 !/public/positions.js
 !/public/research.js
 !/public/navigation.js
@@ -104,6 +107,7 @@
 !/tests/fixtures/market.mjs
 !/tests/ui/
 !/tests/ui/dashboard.cjs
+!/tests/ui/live.cjs
 !/tests/ui/navigation.cjs
 !/tests/ui/ai-screen.cjs
 !/tests/ui/aistock4a.cjs

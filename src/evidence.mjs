@@ -1,8 +1,8 @@
 // Join by market-qualified ticker and closing date. No score, weights or trading instructions.
-export function evidence(date,ids,{stage,sx,flow}){
+export function evidence(date,ids,{stage,sx,flow,updated}){
   const scan=sx?.market,book=flow?.snapshot;
   const current=stage?.asOf===date&&stage.bench===date;
-  const groups=scan?.day===date&&Array.isArray(scan.groups)?scan.groups:[];
+  const groups=scan?.day===date&&(!updated||!scan.shared||scan.shared===updated)&&Array.isArray(scan.groups)?scan.groups:[];
   const usable=groups.filter(g=>!g.issues&&Array.isArray(g.codes));
   const funds=book?.day===date&&book.at?.startsWith(date+'T')&&book.samples>0&&book.tracked?.net&&book.tracked?.inflow;
   const rows={};
@@ -20,7 +20,7 @@ export function evidence(date,ids,{stage,sx,flow}){
       stage:member?{phase:member.sub??null,rs60:member.rs60??null,
         signal:signal?.sig??null,pivot:signal?.pivot??null,failed:signal?.status==='false_break',
         unverified:member.sig_date===date&&!!member.sig&&!signal}:null,
-      patterns:usable.length?match.map(g=>sx.labels?.[g.key]||g.key):null,
+      patterns:usable.length&&!scan.excluded?.includes(id.slice(2))?match.map(g=>sx.labels?.[g.key]||g.key):null,
       funds:funds?{net:hits('net'),inflow:hits('inflow')}:null
     };
   }

@@ -3,7 +3,8 @@ import {writeFile,unlink,stat} from 'node:fs/promises';
 import {join} from 'node:path';
 import {setTimeout as pause} from 'node:timers/promises';
 import {clock} from '../src/market.mjs';
-import {position,inSession,quotes,evaluate,alertText} from '../src/monitor.mjs';
+import {createQuoteService} from '../src/flow.mjs';
+import {position,inSession,evaluate,alertText} from '../src/monitor.mjs';
 import {sendTo,validConfig} from '../src/notify.mjs';
 
 // Private, persistent NAS directory, shared by cold starts. Never put hooks or costs in marker names.
@@ -16,7 +17,7 @@ export function markers(dir){
     release:key=>unlink(join(dir,key))
   };
 }
-export async function runWatch(event,{env=process.env,now=clock,wait=pause,fetchPrices=quotes,send=sendTo,store}={}){
+export async function runWatch(event,{env=process.env,now=clock,wait=pause,fetchPrices=createQuoteService({now}),send=sendTo,store}={}){
   const start=now(),day=start.slice(0,10);
   const trigger=Date.parse(event.triggerTime),delta=Date.parse(start.slice(0,19)+'+08:00')-trigger;
   if(event.triggerName!=='stock-watch'||event.payload!=='positions'||!inSession(start)||!Number.isFinite(delta)||delta< -5000||delta>=60000)return {sent:0};

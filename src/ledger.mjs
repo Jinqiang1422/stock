@@ -64,9 +64,9 @@ export function valuePortfolio(rows,book,stocks,marketDate,today) {
   let value=0,floating=0,missing=0,unpriced=0;
   const positions=rows.map(p=>{
     const a=book.accounts.get(p.id);
-    const close=stocks.find(s=>s.id===p.id)?.close;
+    const stock=stocks.find(s=>s.id===p.id),close=stock?.close;
     const mark=p.quote?{price:p.quote.price,date:today,time:p.quote.time.slice(11)}:
-      p.reference??(marketDate>=(a?.date??p.bought)&&close>0?{price:close,date:marketDate}:null);
+      p.reference??(marketDate>=(a?.date??p.bought)&&close>0?{price:close,date:marketDate,...(stock.traded===false?{reference:true}:{})}:null);
     const price=mark?.price??null;
     if (!a) {missing++;return {...p,mark,qty:null}}
     const current=price===null?null:gross(price,a.qty);

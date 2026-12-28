@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {flowSnapshot,createFlowMonitor} from '../src/flow.mjs';
+import {flowSnapshot,createFlowMonitor,priceTape,fetchFlows,createQuoteService} from '../src/flow.mjs';
 
 const morning='2026-12-21T09:30:12';
 function input(time=morning){
@@ -9,6 +9,36 @@ function input(time=morning){
     f2:10,f3:2,f64:100+i,f70:i===0?100:10,f62:i===0?-120:i,f124:Date.parse(time+'+08:00')/1000}));
   return {ids,rows};
 }
+
+test('持仓、盯盘、节点共用新鲜报价，合并补采，隔离竞价和私有代码',async()=>{
+  let time=morning,requests=0,auction=0;
+  const row=(id,price=10)=>({f2:price,f3:2,f5:300,f14:'样本',f17:9.9,f18:9.8,
+    f124:Date.parse(time+'+08:00')/1000,f12:id.slice(2),f13:1});
+  const a='sh600000',b='sh600001',c='sh600002';
+  const tape=priceTape({ids:[a,b,c],rows:[row(a)]},time);
+  const get=createQuoteService({now:()=>time,live:()=>({tape}),auction:async()=>{auction++;return new Map()},
+    request:async url=>{
+      requests++;
+      assert.match(url,/f17,f18/);
+      const diff=[row(a,11),row(b),{...row(c),f5:0}];
+      if(requests===1){assert.ok(!url.includes('1.600000'));assert.match(url,/1\.600001,1\.600002/)}
+      if(requests===3)diff[0].f5=0;
+      if(requests===4)for(const q of diff)q.f124-=86400;
+      return {ok:true,json:async()=>({rc:0,data:{diff}})};
+    }});
+  const [held,watch,node]=await Promise.all([get([a,b]),get([b,c]),get([a,b],true)]);
+  assert.equal(requests,1);
+  assert.equal(held.get(a).price,10);assert.equal(held.get(b),watch.get(b));
+  assert.equal(node.get(b).open,9.9);assert.equal(held.get(a).previous,9.8);
+  assert.ok(!watch.has(c));assert.ok(!tape.stocks[b]);
+  time='2026-12-21T09:30:27';
+  assert.equal((await get([a])).get(a).price,11);
+  assert.equal(requests,2);
+  time='2026-12-21T09:30:42';assert.equal((await get([a])).size,0);
+  time='2026-12-22T09:20:10';await get([b],true);assert.equal(auction,1);
+  time='2026-12-22T09:30:10';assert.equal((await get([b])).size,0);
+  await assert.rejects(get(['bad-code']));
+});
 
 test('大单与超大单按买入额合计，净流入独立排序，指数不参与',()=>{
   const s=flowSnapshot(input(),morning);
@@ -23,6 +53,92 @@ test('大单与超大单按买入额合计，净流入独立排序，指数不�
   assert.equal(s.tracked.net.sh600011.rank,1);
   const data=input();data.rows.forEach(q=>q.f62=-1);
   assert.deepEqual(flowSnapshot(data,morning).tracked.net,{});
+});
+
+test('共用一轮采集，价格独立校验，不保存全市场分时报价',async()=>{
+  let stamp=morning,calls=0,stored;
+  const job=await createFlowMonitor({
+    stocks:()=>[],universeDate:()=>'2026-12-18',now:()=>stamp,load:async()=>null,
+    save:async s=>{stored=s},fetchData:async()=>{
+      calls++;
+      const data=input(stamp);
+      for(const q of data.rows)Object.assign(q,{f5:200,f6:2e5,f15:11,f16:9});
+      if(calls===1)data.rows[0].f64='-';
+      return data;
+    }
+  });
+  await Promise.all([job.tick(),job.tick()]);
+  assert.equal(calls,1);
+  assert.equal(job.status().snapshot,null);
+  assert.equal(job.live().tape.covered,12);
+  assert.deepEqual(job.live().tape.stocks.sh600000,{price:10,pct:2,time:'09:30:12',lots:200,amount:2e5,high:11,low:9});
+  stamp='2026-12-21T09:31:12';await job.tick();
+  assert.equal(stored.samples,1);
+  assert.ok(!stored.stocks);
+  assert.equal(job.live().tape.market.sh000001.line.length,2);
+  stamp='2026-12-21T09:33:00';assert.equal(job.live().tape,null);
+  stamp='2026-12-21T11:30:10';await job.tick();
+  stamp='2026-12-21T11:45:00';assert.equal(job.live().phase,'lunch');assert.ok(job.live().tape);
+  stamp='2026-12-21T13:00:01';assert.equal(job.live().tape,null);
+  stamp='2026-12-21T15:00:10';await job.tick();
+  stamp='2026-12-21T15:05:00';assert.equal(job.live().phase,'closing');assert.ok(job.live().tape);
+  stamp='2026-12-22T09:30:01';assert.equal(job.live().tape,null);
+});
+test('当日分时不混入昨日报价、停牌或缺失数据',()=>{
+  const data=input();
+  data.rows[0].f5=12;
+  data.rows[1].f5=0;
+  Object.assign(data.rows[2],{f5:15,f124:data.rows[2].f124-86400});
+  const s=priceTape(data,morning);
+  assert.equal(s.covered,1);
+  assert.equal(s.stocks.sh600000.amount,null);
+  assert.equal(s.stocks.sh600000.high,null);
+  assert.equal(s.stocks.sh600002,undefined);
+  assert.equal(priceTape(data,'2026-12-21T12:00:00'),null);
+});
+test('盘后只读当日已核验的价格，保持盘中采样和盘后截面隔离',async()=>{
+  const day=morning.slice(0,10),now=()=>day+'T16:00:00';
+  const raw=input(day+'T15:05:00');
+  const data={date:day,indices:[{id:'sh000001',close:10}],stocks:raw.ids.map(id=>({id,close:10,volume:200}))};
+  let saved=null,fetches=0;
+  const start=(load=async()=>null)=>createFlowMonitor({now,universeDate:()=>day,stocks:()=>data.stocks,load,
+    fetchData:async()=>{fetches++;return raw},loadClose:async()=>saved,saveClose:async row=>{saved=row}});
+  const job=await start();
+  await job.afterClose({...data,date:'2026-12-18'});
+  assert.equal(fetches,0);
+  await Promise.all([job.afterClose(data),job.afterClose(data)]);
+  assert.equal(fetches,1);
+  const {snapshot,close}=job.status();
+  assert.equal(snapshot,null);
+  assert.equal(close.samples,undefined);
+  assert.ok(close.closing);
+  assert.equal(close.tracked.net.sh600011.rank,1);
+  assert.ok(!('hits' in close.tracked.net.sh600011));
+  const again=await start();
+  await again.afterClose(data);
+  const withSamples=await start(async()=>flowSnapshot(input(),morning));
+  await withSamples.afterClose(data);
+  assert.equal(withSamples.status().close,null);
+  assert.equal(fetches,1);
+  saved=null;
+  for(const patch of [{f2:11},{f124:raw.rows[1].f124-86400},{f124:raw.rows[1].f124+3600}]){
+    raw.rows[0]={...raw.rows[1],f12:'600000',...patch};
+    await assert.rejects((await start()).afterClose(data),/覆盖/);
+    assert.equal(saved,null);
+  }
+});
+test('临时异常只重试当前行情批次，不重放已成功的批次',async()=>{
+  const stocks=Array.from({length:4000},(_,i)=>({id:'sh'+(600000+i)}));
+  const calls=[];
+  const result=await fetchFlows(stocks,async url=>{
+    calls.push(url);
+    if(calls.length===2)throw Error('timeout');
+    return {ok:true,json:async()=>({rc:0,data:{diff:[{}]}})};
+  });
+  assert.equal(result.rows.length,8);
+  assert.equal(calls.length,9);
+  assert.equal(calls[1],calls[2]);
+  assert.notEqual(calls[0],calls[2]);
 });
 
 test('出榜继续更新、回榜保留首次时间、趋势最多 15 次且不跨日',()=>{

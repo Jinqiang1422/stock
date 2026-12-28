@@ -1,7 +1,9 @@
-import {spawn} from 'node:child_process';
+import {execFile,spawn} from 'node:child_process';
 import {existsSync} from 'node:fs';
 import {mkdir} from 'node:fs/promises';
+import {dirname,resolve} from 'node:path';
 import {createInterface} from 'node:readline';
+import {promisify} from 'node:util';
 import {tradingDay} from './calendar.mjs';
 import {clock,pathTo} from './market.mjs';
 import {readJson,saveJson} from './research.mjs';
@@ -20,29 +22,54 @@ export function settings(input){
   return {source,fallbacks,daily,notify};
 }
 
-export function execute({op,source,fallbacks,cards},progress){
+async function repairLauncher(){
+  // The bundled Node and Python live under the same versioned dependencies directory.
+  const base=resolve(dirname(process.execPath),'../../python/python.exe');
+  if(process.platform!=='win32'||!existsSync(base))throw Error();
+  await promisify(execFile)(base,['-I',pathTo('scripts/setup-sequoia.py'),'--repair'],
+    {cwd:root,windowsHide:true,timeout:20000});
+}
+
+export async function execute({op,source,fallbacks,cards,lastDay},progress,{launch=spawn,repair=repairLauncher}={}){
   const args=['-X','utf8','-u',pathTo('scripts/sequoia.py'),op,source];
   if(op==='scan')args.push('--fallbacks',...fallbacks);
+  if(op==='scan'&&lastDay)args.push('--last-day',lastDay);
   if(cards)args.push('--cards');
-  return new Promise((resolve,reject)=>{
-    const task=spawn(python,args,{cwd:root,windowsHide:true,stdio:['ignore','pipe','ignore'],
+  const attempt=()=>new Promise((resolve,reject)=>{
+    const task=launch(python,args,{cwd:root,windowsHide:true,stdio:['ignore','pipe','pipe'],
       timeout:op==='backfill'?12*3600_000:op==='sync'?3600_000:1800_000});
-    let last;
+    let last,started=false,missingDependency=false;
     // Never echo raw SDK output, URLs or environment settings to the client.
+    createInterface({input:task.stderr}).on('line',line=>{
+      if(/^(ModuleNotFoundError|ImportError):/.test(line))missingDependency=true;
+    });
     createInterface({input:task.stdout}).on('line',line=>{
       if(!line.startsWith('@sequoia '))return;
       try{
         const event=JSON.parse(line.slice(9));
+        started=true;
         if(event.step)progress(event.step);
         else last=event;
       }catch{}
     });
     task.on('error',()=>reject(Error('无法启动 Python，请运行 scripts/setup-sequoia.py')));
     task.on('close',code=>{
-      if(last?.problem||(code===0&&last?.done))resolve(last);
-      else reject(Error('任务中断或超时，请检查 Python 环境和网络后重试'));
+      if(task.killed)reject(Error('任务超时，请检查行情源响应后重试'));
+      else if(last?.problem||(code===0&&last?.done))resolve(last);
+      else if(!started&&code===103)resolve(null);
+      else if(!started&&missingDependency)reject(Error('Python 依赖缺失或不兼容，请运行 scripts/setup-sequoia.py'));
+      else reject(Error('扫描进程异常退出'+(code==null?'':'（退出码 '+code+'）')));
     });
   });
+  // Windows launcher error 103 occurs before Python starts. Never replay a started job.
+  const result=await attempt();
+  if(result)return result;
+  progress('repair');
+  const failed=Error('原 Python 运行时已失效，请使用兼容版本运行 scripts/setup-sequoia.py --repair');
+  try{await repair()}catch{throw failed}
+  const retry=await attempt();
+  if(!retry)throw failed;
+  return retry;
 }
 
 function summary(report){
@@ -79,7 +106,7 @@ export async function createSequoia({dir=root,now=clock,run=execute,installed=()
     const next={...state,last};
     if(report){
       if(report.day)next.market={...report,groups:report.groups.filter(g=>g.key!=='private_placement')};
-      next.notice={day:report.noticeDay,marketDay:report.day,group:report.groups.find(g=>g.key==='private_placement')};
+      next.notice={day:report.noticeDay,marketDay:problem?null:report.day,group:report.groups.find(g=>g.key==='private_placement')};
     }
     await save(next);
   }
@@ -91,7 +118,8 @@ export async function createSequoia({dir=root,now=clock,run=execute,installed=()
     const notify=scheduledDay?state.config.notify:'off';
     const job=busy={op,source,step:op,started:now().slice(0,19),notify};
     failure='';
-    Promise.resolve().then(()=>run({op,source,fallbacks:state.config.fallbacks,cards:notify==='cards'},
+    const lastDay=scheduledDay?undefined:state.market?.day;
+    Promise.resolve().then(()=>run({op,source,fallbacks:state.config.fallbacks,cards:notify==='cards',lastDay},
       step=>{job.step=step})).catch(e=>({problem:e.message})).then(output=>serial(async()=>{
         try{await finish(job,output)}catch{failure='无法保存扫描结果，请检查本机存储'}
         finally{busy=null}

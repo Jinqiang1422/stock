@@ -5,13 +5,14 @@ import sys
 import tempfile
 import unittest
 from contextlib import closing
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from multiprocessing import TimeoutError as PoolTimeout
 from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from sequoia import (DataEngine, FeishuNotifier, MARKET, ScanWindow, Settings, run_strategy)
+from sequoia import (DataEngine, FeishuNotifier, MARKET, ScanWindow, Settings, run_strategy, select_market, shared_bar)
+from stage_market import align, source
 from sequoia_x.data.providers.baostock import BaoStockProvider
 from sequoia_x.data.providers.base import BarRequest, Instrument, ProviderError, provider_deadline
 
@@ -37,6 +38,71 @@ class SequoiaTests(unittest.TestCase):
                     db.execute("INSERT INTO stock_daily VALUES(NULL,?,?,?,?,?,?,?,?)",
                                (f"{n:06}", day.isoformat(), price-1, price, price-1, price,
                                 1000, 200_000_000))
+
+    @patch("sequoia.shanghai_now", return_value=datetime(2026, 12, 24, 16))
+    def test_delayed_close_requires_newer_validated_day(self, now):
+        previous = self.day + timedelta(days=1)
+        with closing(sqlite3.connect(self.engine.db_path)) as db, db:
+            db.execute("DELETE FROM stock_daily WHERE date > ?", (previous.isoformat(),))
+        missing = ProviderError("没有有效成交行情")
+        with patch("sequoia.select_daily_engine", side_effect=[missing, self.engine]) as choose:
+            engine, note = select_market(self.settings, self.day)
+            choose.assert_called_with(self.settings, target=previous)
+            self.assertIs(engine, self.engine)
+            self.assertIn(previous.isoformat(), note)
+        with patch("sequoia.select_daily_engine", side_effect=missing) as choose:
+            self.assertIsNone(select_market(self.settings, self.day)[0])
+            self.assertEqual(choose.call_count, 2)
+        for last in (None, previous, now.return_value.date()):
+            with patch("sequoia.select_daily_engine", side_effect=missing) as choose:
+                self.assertIsNone(select_market(self.settings, last)[0])
+                choose.assert_called_once_with(self.settings)
+
+    def test_shared_day_replaces_only_temporary_window_including_rps(self):
+        s = dict(traded=True, close=11, previous=10, high=12, low=9, open=10,
+                 pct=10, volume=12500, amountYuan=134500)
+        day = (self.day + timedelta(days=1)).isoformat()
+        for prior, adjusted in ((9, 200), (None, 200), (10, None), (10, float("nan"))):
+            self.assertIsNone(shared_bar(s, prior, adjusted, day))
+        self.assertIsNone(shared_bar(dict(s, traded=False), 10, 200, day))
+        bar = shared_bar(s, 10, 200, day)
+        self.assertEqual(bar, (day, 220, 240, 200, 180, 12500, 134500))
+        self.engine.previous = self.day.isoformat()
+        self.engine.trade_date = date.fromisoformat(day)
+        self.engine.shared = {"000001": bar}
+        window = ScanWindow(self.engine, ["000001"], self.folder)
+        self.assertEqual(len(window.frames["000001"]), 121)
+        self.assertEqual(window.frames["000001"].iloc[-1].close, 220)
+        with closing(sqlite3.connect(window.db_path)) as db:
+            self.assertEqual(db.execute("SELECT close FROM stock_daily WHERE date=?", (day,)).fetchone(), (220,))
+        with closing(sqlite3.connect(self.engine.db_path)) as db:
+            self.assertNotEqual(db.execute("SELECT close FROM stock_daily WHERE date=? AND symbol='000001'",
+                                           (day,)).fetchone(), (220,))
+
+    def test_stage_uses_main_benchmark_and_preserves_volume_units(self):
+        day = self.day.isoformat()
+        s = dict(id="sz000001", traded=True, close=11, previous=10, high=12, low=9, open=10,
+                 name="test", pct=10, volume=12508, amountYuan=134500, amount=13.45, turn=1)
+        bar = dict(date=day, close=11, high=12, low=9, open=10, volume=125)
+        self.assertEqual(align([bar], s, day)[0]["volume"], 125.08)
+        self.assertEqual(align([dict(bar, volume=12508)], s, day)[0]["volume"], 12508)
+        for patch in (dict(close=12), dict(volume=500), dict(date="2026-12-21")):
+            self.assertIsNone(align([dict(bar, **patch)], s, day))
+
+        class Base:
+            def fetch_kline(self, ids, limit):
+                assert ids == ["sz000001"]
+                return {"sz000001": [bar]}
+
+            def snapshots(self, ids):
+                return {"sz000001": dict(quote_date=day, price=11, vol_ratio=2, chg=0)}
+
+        bench = [dict(date=day, close=3900)]
+        feed = source(Base, dict(date=day, stocks=[s]), bench)()
+        got = feed.fetch_kline(["sh000300", "sz000001"])
+        self.assertEqual(got["sh000300"], bench)
+        self.assertEqual(got["sz000001"][0]["volume"], 125.08)
+        self.assertEqual(feed.snapshots(["sz000001"])["sz000001"]["chg"], 10)
 
     def test_windows_unique_and_release(self):
         with closing(sqlite3.connect(self.engine.db_path)) as db, db:

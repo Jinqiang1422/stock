@@ -89,7 +89,7 @@ function aiCandidate(s){
   const parts=sign=>facts.filter(f=>sign*f.impact>0).sort((a,b)=>sign*(b.impact-a.impact)).slice(0,2).map(f=>f.text).join('、')||'无';
   return `<article class="ai-stock">
     <div class="line">${learnButton(s.id)} ${star(s.id)} <span>${esc(s.sector)} · 池内第 ${s.rank} 名</span></div>
-    <p>收盘 ${fix(lookup[s.id].close)} 元 · 成交 ${fix(s.amount)} 亿 · 换手 ${fix(s.turn)}%</p>
+    ${liveTag(s.id)}<p>收盘 ${fix(lookup[s.id].close)} 元 · 成交 ${fix(s.amount)} 亿 · 换手 ${fix(s.turn)}%</p>
     ${s.scores?`<p><b>前后期评分</b>${s.scores.map(v=>fix(v,3)).join(' / ')}${s.maxCorrelation==null?'':' · 与此前入选股最高相关 '+fix(s.maxCorrelation,2)}</p>`:''}
     <p><b>提升排名</b>${parts(1)}</p><p><b>拉低排名</b>${parts(-1)}</p>
     ${evidenceSlot(s.id)}

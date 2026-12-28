@@ -6,6 +6,7 @@ import {nationalSnapshot} from './national.mjs';
 import {schedule} from './checkpoints.mjs';
 import {following} from './calendar.mjs';
 import {adjusted} from './model.mjs';
+import {swingTrack} from './swing-track.mjs';
 import {pathTo} from './market.mjs';
 
 const raw=file=>readFile(pathTo(file),'utf8');
@@ -16,10 +17,10 @@ function publicData(d){
 }
 export async function localTest(date){
   const test=await raw('data/backtest.json').then(JSON.parse).catch(()=>null);
-  return test?.end<=date&&[2,3].includes(test.version)?test:null;
+  return test?.end<=date&&[2,3,4].includes(test.version)?test:null;
 }
 
-const scripts=['national','pulse','flow','sequoia','ai-screen','aistock4a','navigation','app','positions','research'];
+const scripts=['national','pulse','flow','sequoia','ai-screen','aistock4a','navigation','app','positions','research','live'];
 const assets=['index.html','style.css',...scripts.map(s=>s+'.js')].map(f=>'public/'+f);
 const sources=[...assets,'data/backtest.json','data/national.json'].map(pathTo);
 const json=value=>JSON.stringify(value).replaceAll('<','\\u003c');
@@ -29,7 +30,8 @@ async function render(snapshot){
     Promise.all(assets.map(raw)),localTest(snapshot.date),nationalSnapshot()
   ]);
   const page=publicData(snapshot);
-  page.pulse=await pulseSnapshot(snapshot,backtest);
+  page.pulse=await pulseSnapshot(snapshot,backtest?.version===4?backtest:null);
+  page.tracking=await swingTrack(snapshot).catch(()=>({unavailable:true,rows:[]}));
   const disclosure=national?.asOf<=snapshot.date?national:null;
   // One self-contained document for HTTP and file://. No executable quote literals.
   page.stocks=page.stocks.map(s=>[s.id,s.name,s.close,s.pct,s.amount,s.volume,s.turn,s.open,s.high,s.low]);

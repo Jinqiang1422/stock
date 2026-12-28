@@ -1,7 +1,7 @@
 import { readFile, writeFile, rename, unlink } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { clock, daily, json, pathTo } from './market.mjs';
+import { daily, json, pathTo } from './market.mjs';
 import { adjusted, analyse } from './model.mjs';
 
 export async function saveJson(file, data) {
@@ -72,36 +72,37 @@ export function financial(row) {
 }
 export const fields = 'SECURITY_CODE,REPORTDATE,NOTICE_DATE,TOTAL_OPERATE_INCOME,PARENT_NETPROFIT,YSTZ,SJLTZ,XSMLL,MGJYXJJE,WEIGHTAVG_ROE';
 async function reports(market) {
+  const {cached,accounts}=await import('./history.mjs');
   for (const period of periods(market.date).slice(0,4)) {
-    const rows = await table('RPT_LICO_FN_CPD', fields, `(REPORTDATE='${period}')(SECURITY_TYPE_CODE="058001001")`);
-    const ready = rows.filter(row => row.REPORTDATE.startsWith(period) && row.NOTICE_DATE?.slice(0,10) <= market.date);
-    if (ready.length >= market.stocks.length * 0.9) return { period, ready };
+    const key=Date.parse(market.date)-Date.parse(period)>140*86400000?'accounts-'+period:'accounts-'+period+'-'+market.date;
+    const items=await cached(key,()=>accounts(period));
+    const ready=new Map(items.filter(([,f])=>f.period===period&&f.disclosed&&f.disclosed<=market.date));
+    if(ready.size>=market.stocks.length*.9)return {period,ready};
   }
   throw Error('最新可比财报覆盖不足');
 }
 export async function buildUniverse(market) {
-  const [values, {period, ready}] = await Promise.all([
-    table('RPT_VALUEANALYSIS_DET','SECURITY_CODE,TRADE_DATE,PE_TTM,PB_MRQ',`(TRADE_DATE='${market.date}')`), reports(market)
-  ]);
-  const valuations = new Map(values.filter(row => row.TRADE_DATE.startsWith(market.date)).map(row => [row.SECURITY_CODE,row]));
-  const accounts = new Map(ready.map(row => [row.SECURITY_CODE,financial(row)]));
-  const rows = {};
-  for (const stock of market.stocks) {
-    const ticker = stock.id.slice(2), value = valuations.get(ticker), results = accounts.get(ticker);
-    if (value && results) rows[stock.id] = {...results, pe:numeric(value.PE_TTM), pb:numeric(value.PB_MRQ)};
+  const {period,ready}=await reports(market);
+  const rows={};
+  // Older local snapshots can still use their own day's replay archive.
+  const legacy=market.unified?null:new Map((await (await import('./history.mjs')).valuations(market.date))
+    .map(v=>[v.SECURITY_CODE,{pe:v.PE_TTM,pb:v.PB_MRQ,close:v.CLOSE_PRICE}]));
+  for(const stock of market.stocks){
+    const code=stock.id.slice(2),f=ready.get(code),v=legacy?legacy.get(code):stock;
+    if(f&&v&&v.close===stock.close)rows[stock.id]={...f,pe:numeric(v.pe),pb:numeric(v.pb)};
   }
   if (Object.keys(rows).length < market.stocks.length * 0.85) throw Error('财报与估值匹配不足');
-  const result = {date:market.date, period, rows};
+  const result = {date:market.date, updated:market.updated, period, rows};
   await saveJson(cacheFile, result);
   return result;
 }
 let pending;
 export async function universe(market) {
   const cached = await readJson(cacheFile).catch(() => null);
-  if (cached?.date === market.date && cached.rows) return cached;
+  if (cached?.date === market.date && cached.updated===market.updated && cached.rows) return cached;
   if (pending) {
     const result = await pending;
-    if (result.date === market.date) return result;
+    if (result.date === market.date && result.updated===market.updated) return result;
   }
   pending = buildUniverse(market).finally(() => { pending = null; });
   return pending;
@@ -123,7 +124,7 @@ export function screen(market, data, criteria = {}) {
   return {date:data.date,period:data.period,total:market.stocks.length,covered:Object.keys(data.rows).length,rules,matches};
 }
 
-export async function announcements(id) {
+async function supplementalNotices(id) {
   if (await connected()) {
     const result = await hithink('news','notice-list','--thscode',codeOf(id),'--limit','10');
     if (result?.items?.length) return result.items.map(item => ({
@@ -131,17 +132,27 @@ export async function announcements(id) {
       url:/^https?:\/\/news\.10jqka\.com\.cn\//i.test(item.pc_url) ? item.pc_url.replace(/^http:/,'https:') : null
     }));
   }
+  return null;
+}
+export async function announcements(id){
+  try{return await publicNotices(id)}catch(error){
+    const items=await supplementalNotices(id);
+    if(!items)throw error;
+    return items;
+  }
+}
+async function publicNotices(id){
   const response = await json('https://np-anotice-stock.eastmoney.com/api/security/ann?sr=-1&page_size=10&page_index=1&ann_type=A&client_source=web&stock_list='+id.slice(2));
   return response.data.list.filter(item => /^AN\d+$/.test(item.art_code)).map(item => ({
     date:item.notice_date.slice(0,10), title:item.title, source:'东方财富',
     url:`https://data.eastmoney.com/notices/detail/${id.slice(2)}/${item.art_code}.html`
   }));
 }
-async function quarterly(id) {
+async function quarterly(id,day) {
   const query = new URLSearchParams({reportName:'RPT_LICO_FN_CPD',columns:fields,sortColumns:'REPORTDATE',sortTypes:'-1',
     pageSize:'8',pageNumber:'1',filter:`(SECURITY_CODE="${id.slice(2)}")`});
   const response = await json('https://datacenter-web.eastmoney.com/api/data/v1/get?'+query);
-  return response.result.data.map(financial).filter(row => row.disclosed && row.disclosed <= clock().slice(0,10));
+  return response.result.data.map(financial).filter(row => row.disclosed && row.disclosed <= day);
 }
 export function technical(bars) {
   const stats = analyse(bars);
@@ -164,25 +175,21 @@ export function technical(bars) {
     simulation:{count,wins,hits:stats.hits,stops:stats.stops,net:100*(equity-1),drawdown,start:bars[Math.max(20,bars.length-242)][0],end:bars.at(-1)[0]}};
 }
 export async function barsFor(stock, market) {
-  const bars = market.history[stock.id] ? adjusted(market.history[stock.id]) : await daily(stock.id,market.date);
+  if(stock.traded===false)throw Error('当日无成交');
+  const bars = market.history[stock.id] ? adjusted(market.history[stock.id]) : await daily(stock.id,market.date,stock);
   if (bars.at(-1)?.[0] !== market.date || Math.abs(bars.at(-1)[2]-stock.close) > .006) throw Error('日线收盘价不一致');
   return bars;
 }
-export async function research(market,id) {
+export async function research(market,id,loadBars=barsFor) {
   const stock = market.stocks.find(s => s.id === id);
   if (!stock) throw Error('行情列表中没有该股票');
-  const authorized = await connected();
-  const [financials,notices,trend,values,ths] = await Promise.all([
-    quarterly(id).catch(() => []), announcements(id).catch(() => null),
-    barsFor(stock,market).then(technical).catch(() => null), universe(market).catch(() => null),
-    authorized ? hithink('valuation','snapshot','--thscodes',codeOf(id)) : null
+  const [financials,notices,trend,values,authorized] = await Promise.all([
+    quarterly(id,market.date).catch(() => []), announcements(id).catch(() => null),
+    loadBars(stock,market).then(technical).catch(() => null), universe(market).catch(() => null),connected()
   ]);
-  const current = ths?.item?.find(row => row.thscode === codeOf(id));
-  const stamp = Number(ths?.timestamp);
-  const useThs = current && Number.isFinite(current.pe_ttm) && Number.isFinite(stamp) && new Date(stamp+28800000).toISOString().slice(0,10) === market.date;
   const fallback = values?.rows[id];
-  const valuation = useThs ? {pe:current.pe_ttm,pb:current.pb_mrq,source:'同花顺'} :
-    fallback ? {pe:fallback.pe,pb:fallback.pb,source:'东方财富'} : null;
+  const valuation = market.unified||fallback ? {pe:market.unified?stock.pe:fallback.pe,
+    pb:market.unified?stock.pb:fallback.pb,source:'东方财富'} : null;
   if (!financials.length && fallback) financials.push(fallback);
   const latest = financials[0];
   const insights = [];

@@ -10,7 +10,7 @@ async function stagePage(){
   const target={buy:'focus',sell:'focus',personal:'focus',sector:'sector',radar:'radar',moves:'moves',dragon:'dragon',first:'dragon'};
   const txt=v=>esc(v??'—'),num=v=>numberText(v),rel=v=>Number.isFinite(v)?fix(v,1)+' pp':'—';
   const flow=v=>Number.isFinite(v)?`<span class="${color(v)}">${fix(v/1e8)}</span>`:'—';
-  const stock=r=>lookup[r.code]?learnButton(r.code):txt(r.name||r.code);
+  const stock=r=>lookup[r.code]?learnButton(r.code)+liveTag(r.code):txt(r.name||r.code);
   const badge=s=>s?`<b class="stage-tag stage-${Number(s[1])}">${esc(s)}</b>`:'—';
   let data,url,personal,seq=0;
   const jump=(q,title)=>url?`<a class="link" target="_blank" rel="noopener noreferrer" href="${url}/${q?'?'+q:''}">${title} ↗</a>`:'';

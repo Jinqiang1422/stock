@@ -39,6 +39,20 @@ const {resolve}=require('node:path');
     await page.locator('nav a[href="#flow"]').click();
     await page.locator('#flowBoard .empty').waitFor();
     assert.equal(await leaders.count(),0);
+    const close=JSON.parse(JSON.stringify(snapshot));
+    close.closing=true;
+    delete close.samples;
+    for(const group of Object.values(close.tracked))for(const [id,row] of Object.entries(group)){
+      if(!row.rank)delete group[id];
+      else {delete row.trend;delete row.hits;delete row.first}
+    }
+    state.close=close;
+    await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+    await leaders.first().waitFor();
+    assert.equal(await leaders.count(),10);
+    assert.match(await page.locator('#flowStatus').innerText(),/收盘资金榜/);
+    assert.equal(await leaders.first().locator('td').count(),5);
+    assert.doesNotMatch(await page.locator('#flowBoard').innerText(),/undefined|NaN/);
     await page.goto(pathToFileURL(resolve(__dirname,'../../index.html')).href+'#flow');
     assert.match(await page.locator('#flowStatus').innerText(),/离线页/);
     assert.deepEqual(errors,[]);

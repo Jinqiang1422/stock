@@ -13,11 +13,11 @@ export function buildText(d){
     const s=d.stocks.find(x=>x.id===id),a=d.analysis[id];
     lines.push(`\n${i+1}. ${s.name.replace(/[<>\r\n]/g,'')}（${id.slice(2)}）`,
       `参考限价 ${a.buy.toFixed(2)} 元 · 收盘 ${s.close.toFixed(2)} 元`,
-      `单股上限 ${a.weight}% · 限价成交对应止盈 ${a.upper.toFixed(2)} / 止损 ${a.lower.toFixed(2)} 元`,
+      `单股上限 ${a.weight}% · 按限价测算，初始止损 ${a.lower.toFixed(2)} 元，跟踪启动价 ${a.upper.toFixed(2)} 元`,
       `近 5 日 ${a.gain>=0?'+':''}${a.gain.toFixed(2)}% · 14 日平均波幅占比 ${a.atrPct.toFixed(2)}%`);
   }
   lines.push(d.picks.length?'\n模拟规则：仅在下一交易日回落至参考价或更低时考虑，未触及则跳过，不追价。':'\n本期没有符合条件的股票，暂时观望。',
-    '按成交成本 +10% / −5% 跟踪，T+1 起检查，第 20 个交易日复核。跳空可能扩大损失。');
+    '精选按低波动优先。初始止损取信号日 2 倍 ATR、最宽 5%。触及 +10% 后，次日起按此前持有高点回撤 4% 跟踪。T+1 起可卖，第 20 日收盘退出。跳空可能扩大损失。');
   return lines.join('\n');
 }
 export function payload(text,secret,now=Date.now()){

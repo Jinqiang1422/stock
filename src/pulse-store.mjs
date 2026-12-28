@@ -69,6 +69,10 @@ async function collect(data,test){
   const days=[];
   // Stop at the first missing session; never join across a hole in the cache.
   for(const date of dates.toReversed()){
+    if(date===data.date&&data.unified){
+      days.unshift(crossSection(date,data.stocks,current.picks));
+      continue;
+    }
     const values=await replay('values-'+date);
     if(!values?.length||values.some(v=>!v.TRADE_DATE.startsWith(date)))break;
     const stored=date===data.date?current:await archive(date);

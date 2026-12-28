@@ -116,7 +116,9 @@ export async function inspectNode(node,stamp,{market,positions,watchIds,getQuote
     }
     summary=`前日初筛池 ${rows.length} / ${pool.length} 只 · 尾盘观察 ${details.length} 只，不作买入信号`;
   }else if(buy){
-    const sectorsByCode=book.length?await sectors(d.date).catch(()=>new Map()):new Map();
+    let sectorsByCode=new Map();
+    if(book.length)sectorsByCode=d.unified?new Map(d.stocks.map(s=>[s.id.slice(2),s.sector])):
+      await sectors(d.date).catch(()=>new Map());
     const heldSectors=book.map(p=>sectorsByCode.get(p.id.slice(2)));
     let signals=0;
     const evaluated=await Promise.all(rows.map(async({id,label,q})=>{

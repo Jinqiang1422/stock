@@ -25,6 +25,15 @@ test('different sessions, absent feeds and benchmark mismatch are not confirmati
   data.flow.snapshot.at=yesterday+'T14:55:00';
   for(const input of [data,{}])assert.deepEqual(evidence(date,[id],input).rows[id],{stage:null,patterns:null,funds:null});
 });
+test('排除未衔接的股票和同日已被替换的收盘版本',()=>{
+  const s=sources();s.updated=date+'T15:30:00';s.sx.market.shared=s.updated;
+  s.sx.market.excluded=['600000'];
+  assert.equal(evidence(date,[id],s).rows[id].patterns,null);
+  s.sx.market.excluded=[];
+  assert.deepEqual(evidence(date,[id],s).rows[id].patterns,['高旗形']);
+  s.updated=date+'T15:50:00';
+  assert.equal(evidence(date,[id],s).rows[id].patterns,null);
+});
 test('unverified and historical triggers never appear as current breakouts',()=>{
   const data=sources();
   data.stage.focus=[];

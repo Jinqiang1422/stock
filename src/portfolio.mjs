@@ -12,7 +12,7 @@ async function marketContext(snapshot,day){
     return new Map((Array.isArray(rows)?rows:[]).filter(r=>r?.TRADE_DATE?.slice(0,10)===d).map(r=>[r.SECURITY_CODE,r]));
   };
   const promise=(async()=>{
-    const sectors=await values(date);
+    const sectors=snapshot.unified?new Map(snapshot.stocks.map(s=>[s.id.slice(2),{BOARD_NAME:s.sector}])):await values(date);
     let previousDate=null,previous=new Map();
     if(day===date){
       const calendar=await read('benchmark-'+date);
@@ -87,7 +87,7 @@ export function analyzePortfolio({rows,trades},{day,previousDate,previous,sector
     const toStop=distance===null?null:yuan(Math.max(0,cents(current)-cents(level)*p.qty));
     lines.push({id,name,closed:!p,sector:sectors.get(id.slice(2))||null,value:priced?current:null,
       pnl:yuan(net),reason,distance,toStop,locked:p?.qty!=null?p.qty-p.available:null,
-      status:!priced?'':p.mark.price<=level?'已到止损线':p.mark.price>=p.upper?'已到止盈线':''});
+      status:!priced?'':p.mark.reference?'无成交参考':p.mark.price<=level?'已到止损线':p.mark.price>=p.upper?'已到止盈线':''});
   }
   lines.sort((a,b)=>(a.pnl??Infinity)-(b.pnl??Infinity));
   const open=lines.filter(x=>!x.closed);

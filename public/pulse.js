@@ -60,7 +60,7 @@ function pulsePage(){
     <section class="surface" id="psRanks"><div class="ps-head"><h2>个股市场地位</h2><select aria-label="选择行业" id="psSector">${p.sectors.map((g,i)=>`<option value="${i}">${esc(g.name)} · ${g.size} 家</option>`).join('')}</select></div><div id="psRows"></div>
     <details><summary>地位评分的 7 个因素</summary>${pulseHint(pulseFactors.map((k,i)=>`${k} ${p.stockWeights?.[i]}%`).join(' · '))}${pulseHint('近 5 日相对行业强度、近 10 日首次上涨至少 2% 且跑赢行业的早晚、当日成交额分位、行业下跌及跌后翻红时的平均超额、归母盈利及净利与营收正增长占比、近 10 日跑赢行业比例。缺项不计，权重不足 60% 或行业历史不连续则不排名。核心领先要求前三、至少 75 分、启动得分不低于 50 且超额为正；趋势中军侧重成交额和持续跑赢，后发走强侧重最近启动。行业归属及跑赢频率是代理指标，不判定题材纯度或真实资金流。')}</details></section>
     <section class="surface" id="psHealth"><h2>策略失效预警</h2>${pulseHealth(p.health)}</section>
-    ${pulseHint('数据来源：新浪收盘快照、东方财富历史估值与财报、本机逐日回测。成交量、成交额与盘中最高价随收盘留存，无法从历史估值补齐。缺失值以 — 标记。')}</div>`;
+    ${pulseHint('数据来源：知势统一收盘快照、东方财富历史估值与财报、本机逐日回测。成交量、成交额与盘中最高价随收盘留存，无法从历史估值补齐。缺失值以 — 标记。')}</div>`;
   if($('#psFill'))$('#psFill').onclick=async e=>{
     const b=e.currentTarget;b.disabled=true;b.textContent='正在补齐…';
     try{db.pulse=await api('pulse',{});if(view==='pulse')pulsePage()}

@@ -10,7 +10,8 @@ import {createServer} from 'node:net';
 import {setTimeout as wait} from 'node:timers/promises';
 import {requestCache} from '../src/snapshots.mjs';
 import {priceIndex} from '../src/review.mjs';
-import {quotePage} from '../src/market.mjs';
+import {closeRows,closeBatch} from '../src/market.mjs';
+import {alignBars} from '../src/strategy.mjs';
 import market from './fixtures/market.mjs';
 
 test('parallel misses share one load and errors do not poison future requests',async()=>{
@@ -46,14 +47,30 @@ test('simulation indexes only symbols requested and leaves the input unchanged',
   assert.equal(index('missing').size,0);
   assert.equal(series.size,2);
 });
-test('empty and truncated quote pages retry with unique URLs and fail closed',async()=>{
-  const urls=[];
-  const rows=await quotePage(2,2,async url=>{urls.push(url);return urls.length===1?[]:[1,2]});
-  assert.deepEqual(rows,[1,2]);
-  assert.equal(new Set(urls).size,2);
+test('逐股核验日期、盘后时刻、收盘和成交，重试仅限失败批次',async()=>{
+  const date='2026-12-28';
+  const values=[{SECURITY_CODE:'920000',SECURITY_NAME_ABBR:'样本',TRADE_DATE:date,
+    CLOSE_PRICE:11,CHANGE_RATE:10,FREE_SHARES_A:50000,PE_TTM:10,BOARD_NAME:'测试'}];
+  const quote=(patch={})=>{
+    const q=Object.assign(Array(33).fill(''),{1:10,2:10,3:11,4:11,5:9,8:1205,9:12345.67,30:date,31:'15:00:01'},patch);
+    return 'var hq_str_bj920000="'+q.join(',')+'";';
+  };
   let calls=0;
-  await assert.rejects(quotePage(3,2,async()=>{calls++;return [1]}),/第 3 页不完整/);
-  assert.equal(calls,3);
+  const [s]=await closeBatch(values,date,async()=>new Response(++calls===1?'':quote()));
+  assert.equal(calls,2);
+  assert.equal(s.turn,2.41);assert.equal(s.amountYuan,12345.67);
+  assert.equal(s.sector,'测试');assert.equal(s.volume,1205);
+  const bars=[[date,10,11,11,9,12,null,null,8]];
+  const last=alignBars(bars,s,date).at(-1);
+  assert.equal(last[5],12.05);assert.equal(last[8],10);assert.equal(bars[0][8],8);
+  for(const patch of [{30:'2026-12-25'},{31:'14:59:59'},{3:10},{2:9},{8:''},{5:12},{9:-1}]){
+    assert.throws(()=>closeRows(values,quote(patch),date));
+  }
+  assert.throws(()=>closeRows(values,quote()+quote(),date));
+  assert.throws(()=>alignBars(bars,{...s,volume:120500},date));
+  const [paused]=closeRows([{...values[0],CHANGE_RATE:0}],quote({1:0,2:11,3:0,4:0,5:0,8:0,9:0}),date);
+  assert.equal(paused.traded,false);assert.equal(paused.close,11);assert.equal(paused.high,null);
+  assert.throws(()=>alignBars(bars,paused,date));
 });
 
 async function fixture(t){
@@ -121,6 +138,15 @@ test('preview handles concurrent bars, invalid input, private APIs and HTML reva
     assert.equal(changed.status,200);
     assert.match(await changed.text(),/body\{color:red\}/);
     assert.equal((await fetch(origin+'/api/status')).status,200);
+    assert.equal((await fetch(origin+'/api/live')).status,403);
+    const live=body=>fetch(origin+'/api/live',{method:'POST',headers:{origin,'X-Local':'1','Content-Type':'application/json'},body});
+    const preview=await (await live('{}')).json();
+    assert.equal(preview.phase,'preview');
+    assert.equal(preview.tape,null);
+    const sources=await (await live('{"sources":true}')).json();
+    assert.equal(sources.close,market.date);
+    assert.equal(sources.total,market.stocks.length);
+    assert.doesNotMatch(JSON.stringify(sources),/DO_NOT_EXPORT|positions|watchlist|webhook/i);
   }finally{
     if(child.exitCode===null){child.kill();await once(child,'exit')}
   }

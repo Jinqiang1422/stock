@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {simulate,report,exitOrder,analyse,selectPicks,adjusted} from '../src/model.mjs';
+import {simulate,report,exitOrder,analyse,selectPicks,adjusted,swingLevels,swingExit} from '../src/model.mjs';
+import {trackClose} from '../src/swing-track.mjs';
 import snapshot from './fixtures/market.mjs';
 
 const rows=Array.from({length:23},(_,i)=>[String(i),99,100,102,98,10000]);
@@ -67,9 +68,63 @@ test('综合分与行业约束、公告缺失、风险公告和暂停开仓均�
   data.plan.risk.cap=0;
   assert.deepEqual(report(data).picks,[]);
 });
-test('手续费敏感性对照只提高模拟止盈门槛，主策略保留价格涨幅 10%',()=>{
+test('原版手续费敏感性对照只提高模拟止盈门槛',()=>{
   const bar=['d',100,106,110,99,1];
   assert.equal(exitOrder(bar,100,2).sell,110);
   assert.equal(exitOrder(bar,100,2,true),null);
   assert.equal(exitOrder(['d',100,106,111,99,1],100,2,true).sell,110.15);
+});
+
+test('低波动优先，原评分只用于准入，强行业试仓不能选入其他行业或改变原版',()=>{
+  const d=structuredClone(snapshot),r=report(d);
+  assert.deepEqual(r.picks,['sh600002','sh600001','sh600000']);
+  assert.deepEqual(r.strategy.originalPicks,[...r.picks].reverse());
+  d.plan.risk={...d.plan.risk,cap:15,originalCap:0,trialSectors:[{sector:'行业1'}]};
+  const trial=report(d);
+  assert.deepEqual(trial.picks,['sh600001']);
+  assert.equal(trial.analysis.sh600001.weight,5);
+  assert.deepEqual(trial.strategy.originalPicks,[]);
+  delete d.plan.notices.sh600001;
+  assert.deepEqual(report(d).picks,[]);
+  d.plan.risk={cap:0,originalCap:15};
+  assert.deepEqual(report(d).picks,[]);
+  assert.equal(report(d).strategy.originalPicks.length,2);
+});
+test('2 ATR 止损向上取整，最大距离 5%，跟踪必须使用此前完成的高点',()=>{
+  assert.equal(swingLevels(100,1.112).lower,97.78);
+  assert.equal(swingLevels(10.01,5).lower,9.51);
+  assert.throws(()=>swingLevels(10,null));
+  const p={fill:100,cost:100,atr:2,age:1};
+  assert.equal(swingExit(['d1',102,103,120,93,1],p),null);
+  assert.equal(p.peakRatio,1.03);
+  p.age++;
+  assert.equal(swingExit(['d2',102,110,115,101,1],p),null);
+  p.age++;
+  assert.deepEqual(swingExit(['d3',111,125,126,109,1],p),{reason:'trail',sell:110.4,stop:110.4});
+  assert.equal(swingExit(['d3',94,125,126,91,1],p).sell,94);
+});
+test('跟踪止盈开盘成交、除权、停牌、一字及到期顺延',()=>{
+  const p={fill:100,cost:100,atr:2,age:1};
+  assert.equal(swingExit(['d1',100,109,110,94,1],p),null);
+  p.cost=50;p.age=2;
+  assert.equal(swingExit(['d2',54,53,55,51,1],p).sell,52.8);
+  p.age=20;
+  assert.equal(swingExit(null,p),null);
+  assert.equal(swingExit(['d3',53,53,53,53,1],p),null);
+  p.age++;
+  assert.equal(swingExit(['d4',54,54,55,53,1],p).reason,'timeout');
+});
+test('往期精选按日独立跟踪，刷新不重算天数，缺失行情明确停止推算',()=>{
+  const base={id:'sh600000',name:'样本',previous:101,traded:true,open:100,close:108,high:112,low:94,volume:100};
+  const day=(date,s)=>({date,stocks:[s],picks:[],strategy:{}});
+  const prior={pending:[{id:base.id,limit:100,previous:101,signal:'d0',atr:2}],rows:[]};
+  const first=trackClose(day('d1',base),prior);
+  assert.deepEqual(first,trackClose(day('d1',base),prior));
+  assert.equal(first.rows[0].lower,107.52);
+  const next=trackClose(day('d2',{...base,previous:108,open:105}),first);
+  assert.equal(next.rows[0].reason,'trail');
+  assert.equal(next.rows[0].sell,105);
+  assert.equal(trackClose(day('d3',base),next).rows.length,0);
+  assert.equal(trackClose({...day('d2',base),stocks:[]},first).rows[0].state,'missing');
+  assert.equal(trackClose(day('d1',{...base,traded:false}),prior).rows[0].state,'unfilled');
 });

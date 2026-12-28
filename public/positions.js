@@ -56,7 +56,7 @@ let tradeFilter='',tradeLimit=20;
 function holdingRow(p){
  const legacy=p.qty==null;
  const ratio=legacy?(p.mark?(p.mark.price/p.cost-1)*100:null):p.returnPct;
- const priced=p.mark?`${fix(p.mark.price)}<small>${p.mark.time||p.mark.date.slice(5)+' 收盘'}</small>`:'—';
+ const priced=p.mark?`${fix(p.mark.price)}<small>${p.mark.time||p.mark.date.slice(5)+(p.mark.reference?' 无成交参考':' 收盘')}</small>`:'—';
  const actions=legacy?`<button class="blue" data-opening="${p.id}">补录股数</button><button class="muted" data-remove="${p.id}">移除</button>`:
    `<button class="blue" data-buy="${p.id}">买入</button><button class="blue" data-sell="${p.id}">卖出</button>`;
  return `<tr><td><b>${esc(p.name)}</b><small>${code(p.id)} · ${p.bought}</small>${p.review?`<small>第 20 日复核 ${p.review}</small>`:''}</td>

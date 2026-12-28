@@ -34,7 +34,24 @@ const screenshots=resolve(root,'data/screenshots');
   await p.locator('h1').filter({hasText:'策略回测'}).waitFor();
   if(require('node:fs').existsSync(resolve(root,'data/backtest.json'))){
     await p.locator('.equity svg').waitFor();
-    if(require('../../data/backtest.json').robustness){
+    const backtest=require('../../data/backtest.json');
+    if(backtest.comparison){
+      const panel=p.locator('#swingCompare');
+      assert.match(await panel.innerText(),/完整新版/);
+      assert.equal(await panel.locator(':scope > .scroll tbody tr').count(),4);
+      await panel.locator('summary').first().click();
+      assert.match(await panel.innerText(),/盈利因子/);
+      assert.match(await panel.innerText(),/往返扣 0.50/);
+      await panel.locator('summary').last().click();
+      assert.equal(await panel.locator('details').last().locator('tbody').last().locator('tr').count(),backtest.comparison.originalTrades.length);
+      assert.doesNotMatch(await panel.innerText(),/NaN|undefined/);
+      assert.equal(await p.locator('.equity polyline').count(),4);
+      await p.locator('[data-action="method"]').first().click();
+      assert.match(await p.innerText('#sheet'),/弱市强行业试仓/);
+      assert.match(await p.innerText('#sheet'),/回撤 4%/);
+      await p.keyboard.press('Escape');
+    }
+    if(backtest.robustness){
       await p.locator('#robustCheck summary').click();
       await p.locator('#robustCheck tbody tr').first().waitFor();
       assert.match(await p.innerText('#robustCheck'),/盈利因子/);

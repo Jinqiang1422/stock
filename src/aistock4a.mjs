@@ -65,7 +65,7 @@ export function stageSummary(market,raw,sectors,pool,groups,stocks,charts){
     covered++;
     for(const m of g.members){
       const stock=names.get(m.code);
-      if(!stock||!stockCode.test(m.code)||!Number.isFinite(m.close)||!Number.isFinite(stock.close)||Math.abs(stock.close-m.close)>.006)continue;
+      if(!stock||stock.traded===false||!stockCode.test(m.code)||!Number.isFinite(m.close)||!Number.isFinite(stock.close)||Math.abs(stock.close-m.close)>.006)continue;
       const prior=members.get(m.code);
       if(prior&&(prior.sig_date||'')>=(m.sig_date||''))continue;
       const row=subset(m,'code sub sub_confirmed rs60 dev250 ma250 slope_5w sig sig_date pivot stop grade quality close');
@@ -94,7 +94,14 @@ export function stageSummary(market,raw,sectors,pool,groups,stocks,charts){
     focus:current?focus:null,excluded:current?pool.items.length-focus.length:null,from:current?pool.window_from:null,members};
 }
 
-async function load(stocks){
+// Industry flows use sector codes and overlapping time windows, never stock prices.
+export function sectorRadar(radar,day){
+  if(!day||radar?.date!==day||!Array.isArray(radar.rows))return null;
+  return {source:radar.source,rows:radar.rows.map(r=>subset(r,'code name main main5 main20 chg'))};
+}
+
+async function load(snapshot){
+  const {stocks}=snapshot;
   const [market,raw,sectors,pool,index]=await Promise.all(['snapshot/market.json','raw/klines.json',
     'snapshot/sectors.json','snapshot/focus_pool.json','snapshot/members/_index.json'].map(read));
   if(!market||!raw)return null;
@@ -103,15 +110,20 @@ async function load(stocks){
     .map(async s=>[s.code,await read('snapshot/charts/'+s.code+'.json')])));
   const state=stageSummary(market,raw,sectors||[],pool,groups,stocks,charts);
   const day=market.date;
+  const prices=new Map(stocks.filter(s=>s.traded!==false).map(s=>[s.id,s]));
+  if(day!==snapshot.date||!(Math.abs(raw.sh000300?.nodes?.at(-1)?.close-snapshot.plan?.close)<=.01)){
+    state.members.clear();state.focus=null;state.universe=state.covered=0;
+  }
   if(!/^\d{4}-\d\d-\d\d$/.test(day))return null;
   const [moves,dragon,first,radar]=await Promise.all(['screener/'+day,'dragon/pool-'+day,
     'dragon/watchlist-'+day,'radar/flow-radar-'+day].map(f=>read(f+'.json')));
-  const pick=(d,fields)=>d?.date===day?d.items.filter(x=>stockCode.test(x.code)).map(x=>subset(x,fields)):null;
-  state.moves=pick(moves,'code name quote_date tag chg vol_ratio industry price')?.filter(r=>r.quote_date===day)??null;
+  const pick=(d,fields)=>d?.date===day?d.items.filter(x=>day===snapshot.date&&prices.has(x.code)&&stockCode.test(x.code)).map(x=>subset(x,fields)):null;
+  state.moves=pick(moves,'code name quote_date tag chg vol_ratio industry price')?.filter(r=>r.quote_date===day&&prices.get(r.code)?.close===r.price)
+    .map(r=>({...r,chg:prices.get(r.code).pct}))??null;
   state.quotes=moves?.quotes;
   state.dragon=pick(dragon,'code name lbc zbc hybk industry reg');
   state.first=pick(first,'code name industry first_seal zbc');
-  state.radar=radar?.date===day?{source:radar.source,rows:radar.rows.map(r=>subset(r,'code name main main5 main20 chg'))}:null;
+  state.radar=sectorRadar(radar,snapshot.date);
   return state;
 }
 
@@ -125,7 +137,7 @@ async function names(stocks){
 }
 
 async function run(module,args=[],progress){
-  const task=launch(['-m',module,...args]);
+  const task=launch(module==='shared'?[pathTo('scripts/stage_market.py'),...args]:['-m',module,...args]);
   createInterface({input:task.stdout}).on('line',line=>{
     const m=/^\[(\d+\/\d+)\]/.exec(line);
     if(m&&progress)progress(m[1]);
@@ -145,10 +157,11 @@ async function refresh(snapshot,status){
       if(required)throw Error(label);
     }
   }
+  const shared=(module,progress)=>run('shared',[module,snapshot.updated],progress);
   await step('股票名称',()=>names(snapshot.stocks),true);
   await step('指数与市场情绪',()=>run('jobs.fetch_daily',['--only','sh000001,sz399001,sz399006,sh000688,sh000300']),true);
   const raw=await read('raw/klines.json');
-  if(endOf(raw?.sh000300)!==snapshot.date){
+  if(endOf(raw?.sh000300)!==snapshot.date||!(Math.abs(raw.sh000300.nodes.at(-1).close-snapshot.plan.close)<=.01)){
     status.failed.push('沪深300 与知势收盘日期不一致');return;
   }
   await step('行业日线',async()=>{
@@ -159,24 +172,36 @@ async function refresh(snapshot,status){
   const map=await stat(store+'/snapshot/flow_sector_map.json').catch(()=>null);
   if(!map||Date.now()-map.mtimeMs>7*86400000||!existsSync(store+'/snapshot/flow_members.json'))
     await step('行业映射',()=>run('tools.build_flow_sector_map'));
-  await step('成分股阶段',()=>run('jobs.fetch_members',['--all'],n=>status.step='成分股阶段 '+n));
-  await step('突破与破位',()=>run('jobs.build_focus_pool'));
-  await step('量能异动',()=>run('screener'));
+  await step('成分股阶段',()=>shared('jobs.fetch_members',n=>status.step='成分股阶段 '+n));
+  await step('突破与破位',()=>shared('jobs.build_focus_pool'));
+  await step('量能异动',()=>shared('screener'));
   await step('擒龙与首板',()=>run('jobs.dragon_daily',['--date',snapshot.date]));
   await step('资金雷达',()=>run('jobs.flow_radar',['--date',snapshot.date]));
 }
 
+// An interrupted run can leave a new index beside an old focus pool.
+export function stageCurrent(day,market,pool){
+  return market?.date===day&&pool?.date===day&&pool.signals_as_of===day;
+}
+
 export function createAistock({market,positions,preview=false}){
   const open=workbench();
-  let status={running:false,failed:[]},cache;
+  let status={running:false,failed:[]},cache,checkedDay;
   return async input=>{
     if(!installed())return {installed:false};
     const snapshot=market();
     const now=clock();
     const canRun=!preview&&now.slice(0,10)===snapshot.date&&now.slice(11,16)>='15:10';
-    if(input.op==='refresh'){
+    if(input.op==='daily'){
+      if(!canRun||status.running||checkedDay===snapshot.date)return;
+      checkedDay=snapshot.date;
+      const [index,pool]=await Promise.all([read('snapshot/market.json'),read('snapshot/focus_pool.json')]);
+      if(snapshot.date!==market().date||stageCurrent(snapshot.date,index,pool))return;
+    }
+    if(input.op==='refresh'||input.op==='daily'){
       if(!canRun)throw Error('需在交易日 15:10 后取得当天知势收盘数据。');
       if(!status.running){
+        checkedDay=snapshot.date;
         status={running:true,step:'准备行情',failed:[]};
         void refresh(snapshot,status).catch(()=>{}).finally(()=>{
           status.running=false;status.step=null;cache=null;
@@ -189,7 +214,7 @@ export function createAistock({market,positions,preview=false}){
     if(local&&status.running)return null;
     const url=preview||local?null:await open().catch(()=>null);
     if(!cache||cache.snapshot!==snapshot||Date.now()-cache.at>60000){
-      const value=load(snapshot.stocks).catch(error=>{
+      const value=load(snapshot).catch(error=>{
         if(cache?.value===value)cache=null;
         throw error;
       });

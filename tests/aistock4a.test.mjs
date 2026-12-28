@@ -1,8 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {stageSummary} from '../src/aistock4a.mjs';
+import {stageSummary,stageCurrent,sectorRadar} from '../src/aistock4a.mjs';
 
 const day='2026-12-24',old='2026-11-27';
+test('阶段更新同时检查市场快照和信号日期，半途退出可补跑',()=>{
+  const pool={date:day,signals_as_of:day};
+  assert.ok(stageCurrent(day,{date:day},pool));
+  for(const p of [null,{...pool,date:old},{...pool,signals_as_of:old}])
+    assert.ok(!stageCurrent(day,{date:day},p));
+  assert.ok(!stageCurrent(day,{date:old},pool));
+});
+test('行业资金雷达保留行业代码与行业涨跌幅，不按个股过滤',()=>{
+  const row={code:'pt01801102',name:'测试',main:100,main5:50,main20:60,chg:-1};
+  const radar={date:day,rows:[row]};
+  assert.deepEqual(sectorRadar(radar,day).rows,[row]);
+  assert.equal(sectorRadar(radar,old),null);
+});
 function example(){
   const code='sh600000',close=11;
   const member={code,close,sub:'S2发展',sig:'buy',sig_date:day,pivot:10.5,stop:10,cost:7};
@@ -37,6 +50,7 @@ test('行业成分股、基准、关注池过期或收盘不符时不做跨日�
     a=>a[3].items[0].date=old,
     a=>a[3].items[0].close=10,
     a=>a[5][0].close=12,
+    a=>a[5][0].traded=false,
     a=>a[4][0].members[0].close=null,
     a=>a[3].items[0].grade='C',
     a=>a[6].clear(),

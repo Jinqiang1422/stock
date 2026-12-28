@@ -1,6 +1,7 @@
 import {levels,holdingDays} from './monitor.mjs';
 
 export const rules = {holding:holdingDays, fee:0.15, minScore:65, minSamples:5, maxPicks:3};
+export const swing=Object.freeze({atrMultiple:2,maxLoss:5,activate:10,trail:4});
 const mean = values => values.reduce((sum,x)=>sum+x,0)/values.length;
 const clip = n => Math.max(0,Math.min(100,Math.round(n)));
 const price = n => Math.round((n+1e-8)*100)/100;
@@ -51,13 +52,38 @@ export function entry(bar,limit,previous) {
   if (bar[8]>0 && Math.abs(bar[8]-previous)>.005) return null;
   return Math.min(bar[1],limit);
 }
-export function exitOrder(bar,cost,age,netTarget=false) {
+const ceilCent=value=>Math.ceil(value*100-1e-8)/100;
+export function swingLevels(cost,atr,peak=0){
+  if(!(Number.isFinite(cost)&&cost>0&&Number.isFinite(atr)&&atr>0))throw Error('缺少有效成交成本或信号日 ATR');
+  const upper=ceilCent(cost*(1+swing.activate/100));
+  const initial=ceilCent(Math.max(cost*(1-swing.maxLoss/100),cost-swing.atrMultiple*atr));
+  const tracking=peak>=upper-1e-8;
+  const lower=tracking?Math.max(initial,ceilCent(peak*(1-swing.trail/100))):initial;
+  return {upper,lower,tracking};
+}
+
+// A new high cannot raise today's stop retroactively. For a limit fill after
+// the open, the day's high may precede the fill, so only the close is certain.
+export function swingExit(bar,position){
+  if(!bar||!(bar[5]>0))return null;
+  const {cost,age,fill,atr}=position;
+  const [,open,close,high,low]=bar;
+  const {lower,tracking}=swingLevels(cost,atr*cost/fill,(position.peakRatio||0)*cost);
+  if(age>=2&&high!==low){
+    if(low<=lower)return {reason:tracking?'trail':'loss',sell:Math.min(open,lower),stop:lower};
+    if(age>=rules.holding)return {reason:'timeout',sell:close};
+  }
+  const observed=age===1&&open>fill?close:high;
+  position.peakRatio=Math.max(position.peakRatio||1,observed/cost);
+  return null;
+}
+export function exitOrder(bar,cost,age,netTarget=false,fee=rules.fee) {
   if (!bar || age<2 || bar[3]===bar[4] || bar[5]<=0) return null;
   const [,open,close,high,low]=bar;
   const targets=levels(cost);
   const lower=targets.lower;
   // Sensitivity test only: require a full 10% gain after the assumed round trip.
-  const upper=netTarget ? Math.ceil(cost*(110+rules.fee)-1e-8)/100 : targets.upper;
+  const upper=netTarget ? Math.ceil(cost*(110+fee)-1e-8)/100 : targets.upper;
   if (open<=lower) return {reason:'loss',sell:open};
   if (open>=upper) return {reason:'profit',sell:open};
   if (low<=lower) return {reason:'loss',sell:lower,ambiguous:high>=upper};
@@ -128,17 +154,20 @@ export function rank(plan,history) {
       clip(50+Math.min(stock.growth,40)+Math.min(stock.revenueGrowth,20)/2),clip(115-12*stats.atrPct)];
     const score=price(factors.reduce((sum,value,i)=>sum+value*[.30,.25,.15,.10,.10,.10][i],0));
     Object.assign(stats,{factors,score,sector:stock.sector,strength:stock.strength,growth:stock.growth,pe:stock.pe,period:stock.period,disclosed:stock.disclosed,...levels(stats.buy)});
-    if (score>=rules.minScore && plan.risk.cap>0) ranked.push(stock.id);
+    if (score>=rules.minScore && (plan.risk.cap>0||plan.risk.originalCap>0)) ranked.push(stock.id);
   }
-  ranked.sort((a,b)=>analysis[b].score-analysis[a].score || a.localeCompare(b));
-  return {analysis,ranked};
+  const original=[...ranked].sort((a,b)=>analysis[b].score-analysis[a].score || a.localeCompare(b));
+  ranked.sort((a,b)=>analysis[a].atrPct-analysis[b].atrPct || a.localeCompare(b));
+  return {analysis,ranked,original};
 }
 
-export function selectPicks(plan,{analysis,ranked},robust=false) {
+export function selectPicks(plan,{analysis,ranked,original},robust=false,legacy=false) {
   const picks=[],sectors=new Set();
-  for (const id of ranked) {
+  const cap=legacy?plan.risk.originalCap??plan.risk.cap:plan.risk.cap;
+  for (const id of legacy?original??ranked:ranked) {
     const a=analysis[id];
-    if (!plan.risk.cap || plan.notices?.[id]!=='clear' || sectors.has(a.sector)) continue;
+    if (!cap || plan.notices?.[id]!=='clear' || sectors.has(a.sector)) continue;
+    if(!legacy&&plan.risk.trialSectors&&!plan.risk.trialSectors.some(s=>s.sector===a.sector))continue;
     if(robust&&!(a.withoutBest>0))continue;
     sectors.add(a.sector);
     picks.push(id);
@@ -152,10 +181,15 @@ export function report(data) {
   if (!plan || plan.date!==data.date) return {...data,picks:[],analysis:{},strategy:{problem:'等待核验当日基准、财报、行业和公告',cap:0}};
   const ranking=rank(plan,data.history),{analysis,ranked}=ranking;
   const picks=selectPicks(plan,ranking);
-  for(const id of picks)Object.assign(analysis[id],{eligible:true,weight:plan.risk.cap/rules.maxPicks});
-  const strategy={...plan.risk,total:plan.total,covered:plan.covered,quality:plan.quality,sectorPass:plan.sectorPass,
+  for(const id of picks){
+    const a=analysis[id];
+    Object.assign(a,swingLevels(a.buy,a.atr),{eligible:true,weight:plan.risk.cap/rules.maxPicks});
+  }
+  const strategy={...plan.risk,swing,originalPicks:selectPicks(plan,ranking,false,true),
+    total:plan.total,covered:plan.covered,quality:plan.quality,sectorPass:plan.sectorPass,
     robustPicks:selectPicks(plan,ranking,true),
-    scanned:plan.pool.length,ranked:ranked.length,missing:plan.missing||0,problem:plan.problem,
+    scanned:plan.risk.trialSectors?plan.pool.filter(s=>plan.risk.trialSectors.some(g=>g.sector===s.sector)).length:plan.pool.length,
+    ranked:plan.risk.cap?ranked.length:0,missing:plan.missing||0,problem:plan.problem,
     alerts:ranked.filter(id=>plan.notices?.[id]==='risk').length,unknown:ranked.filter(id=>plan.notices?.[id]==null).length,
     allocation:picks.length*plan.risk.cap/rules.maxPicks, rules};
   return {...data,analysis,picks,strategy};
