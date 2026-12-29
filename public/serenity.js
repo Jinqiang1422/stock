@@ -10,11 +10,11 @@ function serenitySource(url){
 function serenityLink(url,label){
   return `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label)} ↗</a>`;
 }
-function serenityArticle(post){
+function serenityArticle(post,author){
   const ids=post.ids.filter(id=>lookup[id]);
   const sources=post.evidence.map((url,i)=>serenityLink(url,(i+1)+' '+serenitySource(url))).join('');
   return `<article class="sx-post">
-    <div class="sx-meta"><time>${serenityTime(post.time)}</time><span>${esc(post.type)}</span>${serenityLink(post.url,'原帖')}</div>
+    <div class="sx-meta">${serenityLink('https://x.com/'+author.account,author.name)}<time>${serenityTime(post.time)}</time><span>${esc(post.type)}</span>${serenityLink(post.url,'原帖')}</div>
     <h2>${esc(post.summary)}</h2>
     <p><b>知势分析</b>${esc(post.analysis)}</p>
     ${ids.length?`<div class="sx-stocks">${ids.map(id=>`<div>${learnButton(id)}${star(id)}</div>`).join('')}</div>`:''}
@@ -24,10 +24,10 @@ function serenityArticle(post){
 let reloadSerenity;
 function serenityPage(){
   const content=$('#content');
-  content.innerHTML=`<div class="heading sx-head"><div><h1>X 观察</h1>
-    ${serenityLink('https://x.com/aleabitoreddit','Serenity · @aleabitoreddit')}</div>
+  content.innerHTML=`<div class="heading sx-head"><h1>X 观察</h1>
     ${online?'<button class="link" id="sxReload" title="重新读取本机分析记录">'+ico('refresh',16)+' 刷新记录</button>':''}</div>
     <section id="sxFeed">
+      <div id="sxAccounts" role="group" aria-label="按账号筛选"></div>
       <div class="sx-status"><span id="sxChecked">正在读取本机监控记录…</span><span>北京时间 · 仅供研究，不参与每日精选</span></div>
       <div id="sxProblem" role="status" hidden class="warning"></div>
       <div class="sx-layout" hidden>
@@ -45,11 +45,28 @@ function serenityPage(){
     status.innerHTML='离线页不含监控记录。<a href="http://127.0.0.1:5188/#serenity">打开本机看板 →</a>';
     return;
   }
-  let data,filter='all',limit=15,previous='';
+  let data,account='',filter='all',limit=15,previous='';
+  const accounts=$('#sxAccounts');
   const allBtn=$('#sxAll'),related=$('#sxRelated'),chosen=$('#sxSelected'),more=$('#sxMore');
   const list=$('#sxList'),articles=$('#sxArticles');
+  function showStatus(){
+    const current=data.accounts.filter(a=>!account||a.account===account);
+    const alerts=[];
+    status.innerHTML=current.map(a=>{
+      if(a.failed)alerts.push(a.name+'记录读取失败');
+      else if(a.missing)alerts.push(a.name+'尚无本机记录');
+      else if(!a.checkedAt||Date.now()-Date.parse(a.checkedAt)>3600000)alerts.push(a.name+'检查时间未知或超过一小时未更新');
+      if(a.pending)alerts.push(a.name+'待核对 '+a.pending+' 项');
+      const stamp=a.checkedAt?serenityTime(a.checkedAt):'未确认';
+      return serenityLink('https://x.com/'+a.account,a.name)+' '+stamp;
+    }).join('　')+' · 每 30 分钟检查';
+    problem.textContent=alerts.join(' · ');
+    problem.hidden=!alerts.length;
+  }
   function show(){
-    const posts=data.posts;
+    const posts=data.posts.filter(p=>!account||p.account===account);
+    const authors=new Map(data.accounts.map(a=>[a.account,a]));
+    for(const btn of accounts.children)btn.setAttribute('aria-pressed',String(btn.dataset.account===account));
     const counts=new Map();
     for(const post of posts)for(const id of post.ids)if(lookup[id])counts.set(id,(counts.get(id)||0)+1);
     if(filter!=='all'&&filter!=='related'&&!counts.has(filter))filter='all';
@@ -67,10 +84,19 @@ function serenityPage(){
         <button data-sx="${id}" aria-pressed="${filter===id}">${name(id)} <small>${code(id)}</small><span>${n} 条</span></button>
         ${liveTag(id)}
       </div>`).join('');
-    articles.innerHTML=rows.slice(0,limit).map(serenityArticle).join('')||
+    articles.innerHTML=rows.slice(0,limit).map(p=>serenityArticle(p,authors.get(p.account))).join('')||
       '<p class="lab-note">暂无符合条件的帖子。</p>';
     more.hidden=rows.length<=limit;
   }
+  accounts.onclick=e=>{
+    const btn=e.target.closest('[data-account]');
+    if(!btn||btn.dataset.account===account)return;
+    account=btn.dataset.account;
+    if(filter!=='related')filter='all';
+    limit=15;
+    showStatus();
+    show();
+  };
   function select(value){filter=value;limit=15;show()}
   allBtn.onclick=()=>select('all');
   related.onclick=()=>select('related');
@@ -86,17 +112,15 @@ function serenityPage(){
     try{
       const result=await api('serenity',{});
       if(!root.isConnected)return;
-      const stamp=result.checkedAt,late=stamp&&Date.now()-Date.parse(stamp)>3600000;
-      status.textContent=result.missing?'本机尚无监控记录':(stamp?'上次检查 '+serenityTime(stamp):'检查时间未知')+' · 每 30 分钟计划检查';
-      const alerts=[late?'超过一小时未更新，请查看本机 Codex 定时任务。':'',
-        result.pending?'待核对 '+result.pending+' 条，当前仅展示已完成的分析。':'',
-        result.missing?'请确认本机已配置 Serenity 跟踪任务。':''].filter(Boolean);
-      problem.textContent=alerts.join(' ');
-      problem.hidden=!alerts.length;
-      const key=JSON.stringify(result.posts);
+      const key=JSON.stringify([result.accounts.map(a=>[a.account,a.count]),result.posts]);
       root.querySelector('.sx-layout').hidden=result.missing;
       data=result;
-      if(previous!==key){show();previous=key}
+      showStatus();
+      if(previous!==key){
+        accounts.innerHTML=[{account:'',name:'全部账号',count:result.posts.length},...result.accounts]
+          .map(a=>`<button data-account="${esc(a.account)}" title="${a.account?'@'+esc(a.account):'查看全部账号'}">${esc(a.name)} <small>${a.failed||a.missing?'—':a.count}</small></button>`).join('');
+        show();previous=key;
+      }
       if(manual&&!result.missing)notice('已读取本机记录');
     }catch(e){
       if(!root.isConnected)return;

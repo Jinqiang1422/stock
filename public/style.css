@@ -534,7 +534,15 @@ dialog::backdrop{background:#07132966;backdrop-filter:blur(4px)}
 #sxSelected{margin-left:auto;background:var(--pale);color:var(--blue)}
 .sx-post{padding:var(--pad)}
 .sx-post+.sx-post{border-top:1px solid var(--line)}
-.sx-meta a{margin-left:auto}
+#sxAccounts{display:flex;flex-wrap:wrap;gap:5px;margin:0 0 14px}
+#sxAccounts button{font-weight:600;padding:8px 13px;border-radius:9px;color:var(--sub)}
+#sxAccounts button:hover{color:var(--blue);background:var(--chip)}
+#sxAccounts button[aria-pressed=true]{background:var(--ink);color:var(--card)}
+#sxAccounts small{font-size:12px;margin-left:3px;font-weight:500}
+#sxChecked{line-height:1.9}
+#sxProblem{margin:0 0 14px;padding:8px 12px;font-size:13px}
+.sx-meta a:last-child{margin-left:auto}
+.sx-meta a:first-child{font-weight:650}
 .sx-meta span{background:var(--soft);padding:3px 8px;border-radius:6px}
 .sx-post h2{font-size:17px;line-height:1.65;margin:10px 0 6px}
 .sx-post p{line-height:1.85;color:var(--sub);margin:0;white-space:pre-line}
@@ -555,6 +563,11 @@ dialog::backdrop{background:#07132966;backdrop-filter:blur(4px)}
  .sx-post h2{font-size:16px}
 }
 @media(max-width:480px){
+ #sxAccounts{gap:2px;justify-content:space-between}
+ #sxAccounts button{font-size:13px;padding:8px 5px}
+ #sxAccounts small{margin:0}
+ .sx-meta{font-size:12px;gap:6px}
+ #sxChecked a{display:inline-block}
  #sectionNav>div:has(a:nth-child(6)){display:grid;grid-template-columns:repeat(3,1fr);gap:3px}
  #sectionNav>div:has(a:nth-child(6)) a{font-size:13px;justify-content:center}
  .sx-head>div{align-items:flex-start;flex-direction:column}
