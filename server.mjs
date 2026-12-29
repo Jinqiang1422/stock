@@ -1,19 +1,19 @@
 import http from 'node:http';
-import {publish,pageFor,localTest} from './src/dashboard.mjs';
+import {publish,pageFor,localTest,marketOverview} from './src/dashboard.mjs';
 import {requestCache,acceptsGzip} from './src/snapshots.mjs';
 import {createFlowMonitor,createQuoteService} from './src/flow.mjs';
 import {createSequoia} from './src/sequoia.mjs';
+import {readSerenity} from './src/serenity.mjs';
 import {createCheckpoints} from './src/checkpoints.mjs';
 import {pulseSnapshot,fillPulse} from './src/pulse-store.mjs';
 import { createRadar } from './src/radar.mjs';
-import { research, screen, universe, barsFor } from './src/research.mjs';
+import { research, barsFor } from './src/research.mjs';
 import {aiScreen} from './src/ai-screen.mjs';
 import {evidence} from './src/evidence.mjs';
 import {createAistock} from './src/aistock4a.mjs';
 import {createMonitor} from './src/monitor.mjs';
 import {portfolioReview} from './src/portfolio.mjs';
 import {fiveMinuteBars,closedSlot} from './src/signals.mjs';
-import {nationalSnapshot,updateNational} from './src/national.mjs';
 import {createUnlocks} from './src/unlocks.mjs';
 import {makePush,encryptedStore} from './src/feishu.mjs';
 import {readFile} from 'node:fs/promises';
@@ -33,12 +33,6 @@ function loadBars(stock,snapshot){
   return cache(stock.id,()=>barsFor(stock,snapshot));
 }
 let running,lastCheck=0;
-const statusCache=requestCache(1,250);
-async function refreshNational(force=false){
-  const snapshot=await updateNational(data.date,force);
-  if(snapshot.asOf===data.date)await publish(data);
-  return snapshot;
-}
 async function check(){
   if(running)return running;
   if(Date.now()-lastCheck<30000)return;
@@ -74,7 +68,7 @@ if(process.argv.includes('--build')){
     }).catch(()=>null),
     preview?null:createCheckpoints({
       storage:storage('checkpoints'),market:()=>data,getBars,getQuotes,
-      positions:()=>monitor?.positions()??null,watchIds:()=>radar?.watchIds()??[],
+      positions:()=>monitor?.positions()??null,
       close:async day=>{
         if(data.date!==day||data.plan?.version!==3||data.plan.risk?.originalCap==null||data.plan?.incomplete||data.strategy.policy?.missing.length)await check();
         if(data.date===day)await deliver();
@@ -108,17 +102,22 @@ if(process.argv.includes('--build')){
         if(compressed)res.setHeader('Content-Encoding','gzip');
         res.end(compressed?page.gzip:page.html);return;
       }
-      if(['/api/live','/api/evidence','/api/aistock4a','/api/sequoia','/api/feishu','/api/positions','/api/research','/api/screen','/api/ai-screen','/api/radar','/api/unlocks','/api/national','/api/pulse'].includes(req.url)){
+      if(['/api/checkpoints','/api/live','/api/evidence','/api/aistock4a','/api/sequoia','/api/serenity','/api/feishu','/api/positions','/api/research','/api/ai-screen','/api/radar','/api/unlocks','/api/pulse'].includes(req.url)){
         if(req.method!=='POST'||req.headers['x-local']!=='1'||req.headers.origin!=='http://'+req.headers.host||req.headers['content-type']!=='application/json')return send({},403);
         let body='';req.setEncoding('utf8');
         for await(const chunk of req){body+=chunk;if(body.length>(req.url==='/api/aistock4a'?96000:2048))return send({},413)}
         let input;try{input=JSON.parse(body)}catch{return send({},400)}
+        if(req.url==='/api/serenity'){
+          try{return send(await readSerenity(stocks))}
+          catch{return send({problem:'监控记录暂时无法读取，请稍后重试。'},503)}
+        }
+        if(req.url==='/api/checkpoints')return send(checkpoints?.status()??{warning:preview?'预览模式不执行监控':'节点监控未启动'});
         if(req.url==='/api/live'){
           const {phase,now,tape}=flow?.live()??{phase:'preview',now:clock(),tape:null};
           if(input?.sources===true){
             // Only public coverage and timestamps. Do not launch the workbench or read positions.
-            const [sx,national,stage,job]=await Promise.all([
-              sequoia?.request({op:'status'}).catch(()=>null),nationalSnapshot(),
+            const [sx,stage,job]=await Promise.all([
+              sequoia?.request({op:'status'}).catch(()=>null),
               aistock({op:'summary'}).catch(()=>null),aistock({op:'progress'}).catch(()=>null)
             ]);
             const days=stage?.sectors?.map(row=>row.asOf).filter(Boolean).sort();
@@ -126,8 +125,7 @@ if(process.argv.includes('--build')){
               unified:data.unified===1,traded:data.stocks.filter(s=>s.volume>0).length,sharedScan:sx?.market?.shared,flowAt:flow?.lastSample(),flowClose:flow?.status().close?.at,liveAt:tape?.at,scan:sx?.market?.day,provider:sx?.market?.source,
               scanBusy:!!sx?.busy,daily:sx?.config.daily,notice:sx?.notice?.day,
               stage:stage?.asOf,covered:stage?.covered,groups:stage?.total,stageStep:job?.status?.step,
-              stageFailed:job?.status?.failed,sectorStart:days?.[0],sectorEnd:days?.at(-1),
-              national:national?.asOf,missing:national?.missing});
+              stageFailed:job?.status?.failed,sectorStart:days?.[0],sectorEnd:days?.at(-1)});
           }
           const unchanged=!!tape&&input?.at===tape.at;
           return send({phase,now,unchanged,tape:unchanged?undefined:tape});
@@ -162,15 +160,14 @@ if(process.argv.includes('--build')){
             const result=await pulseSnapshot(snapshot,test?.version===4?test:null);
             if(snapshot!==data)return send({problem:'收盘数据已更新，请刷新页面。'},409);
             await publish(snapshot);
-            return send(result);
+            return send(marketOverview(result));
           }catch{return send({problem:'未补齐历史截面，请稍后重试。已下载的交易日会保留。'},503)}
         }
-        if(req.url==='/api/national'){
-          try{return send(await refreshNational(input?.force===true))}
-          catch{return send({problem:'国家队数据暂不可用，请稍后重试。'},503)}
-        }
         if(req.url==='/api/unlocks'){
-          try{return send(await unlocks(data.stocks))}
+          try{const held=new Set(monitor?.positions()?.map(p=>p.id)??[]);
+            if(!held.size)return send({start:clock().slice(0,10),events:[],empty:true});
+            const releases=await unlocks(data.stocks);
+            return send({...releases,events:releases.events.filter(e=>held.has(e.id))})}
           catch{return send({problem:'解禁日历暂不可用，请稍后重试。'},503)}
         }
         if(req.url==='/api/radar'){
@@ -185,13 +182,6 @@ if(process.argv.includes('--build')){
             if(snapshot!==data)return send({problem:'收盘数据已更新，请刷新页面。'},409);
             return send(result);
           }catch(e){return send({problem:e.message},503)}
-        }
-        if(req.url==='/api/screen'){
-          const snapshot = data;
-          const rows=await universe(snapshot);
-          if(snapshot!==data)return send({problem:'收盘数据已更新，请刷新页面。'},409);
-          const result=screen(snapshot,rows,input);
-          return send(result);
         }
         if(req.url==='/api/research'){
           const id = input?.id;
@@ -219,8 +209,7 @@ if(process.argv.includes('--build')){
       }
       if(req.url==='/api/flow'&&req.method==='GET')return send(flow?.status()??{active:false,warning:'预览模式不采集盘中资金。'});
       if(req.url==='/api/status'){
-        const national=await statusCache('national',async()=>(await nationalSnapshot())?.updated);
-        return send({date:data.date,research:true,updated:data.updated,national});
+        return send({date:data.date,research:true,updated:data.updated});
       }
       if(req.url==='/api/update'&&req.method==='POST'&&req.headers['x-local']==='1'){
         await check();await deliver();return send({date:data.date,updated:data.updated});
@@ -245,11 +234,6 @@ if(process.argv.includes('--build')){
       void aistock({op:'daily'}).catch(()=>console.warn('阶段跟踪未启动'));
       void flow.afterClose(data).catch(()=>console.warn('盘后资金榜未通过校验'));
       await deliver();
-    }
-    const national=await nationalSnapshot();
-    const due=day===data.date&&time>='15:10'&&Date.parse(now)-Date.parse(national?.updated+'Z')>=3600000;
-    if(national?.asOf!==data.date||national.missing.length||due){
-      void refreshNational().catch(err=>console.warn('国家队跟踪',err.message));
     }
   }
   if(!preview&&radar){void radar.tick();setInterval(radar.tick,30000)}

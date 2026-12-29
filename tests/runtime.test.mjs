@@ -129,6 +129,23 @@ test('preview handles concurrent bars, invalid input, private APIs and HTML reva
     assert.equal((await fetch(origin+'/api/stock/invalid')).status,404);
     const post=body=>fetch(origin+'/api/evidence',{method:'POST',headers:{origin,'X-Local':'1','Content-Type':'application/json'},body});
     assert.equal((await fetch(origin+'/api/positions')).status,403);
+    assert.equal((await fetch(origin+'/api/serenity')).status,403);
+    const feed=()=>fetch(origin+'/api/serenity',{method:'POST',headers:{origin,'X-Local':'1','Content-Type':'application/json'},body:'{}'});
+    assert.equal((await (await feed()).json()).missing,true);
+    await mkdir(join(cwd,'data/serenity'));
+    const journal=join(cwd,'data/serenity/seen.json');
+    const entry={id:'123',url:'https://x.com/aleabitoreddit/status/123',time:'2026-12-29T01:00:00Z',
+      summary:'测试',analysis:market.stocks[1].name+' 600001 600002',privateNote:'DO_NOT_EXPORT',
+      evidence:['https://www.sse.com.cn/','javascript:alert(1)']};
+    await writeFile(journal,JSON.stringify({account:'aleabitoreddit',posts:[entry,entry,
+      {...entry,url:'https://x.com/other/status/123'},
+      {...entry,id:'124',url:'https://x.com/aleabitoreddit/status/124',time:'2026-12-29T10:00:00+08:00',codes:['600002']}]}));
+    const report=await (await feed()).json();
+    assert.deepEqual(report.posts.map(p=>p.ids),[['sh600002'],['sh600001']]);
+    assert.doesNotMatch(JSON.stringify(report),/DO_NOT_EXPORT|javascript:/);
+    assert.equal(report.pending,1);
+    await writeFile(journal,'{');
+    assert.equal((await feed()).status,503);
     assert.equal((await post('{')).status,400);
     assert.equal((await post('a'.repeat(2049))).status,413);
     assert.equal((await post('{"date":"2000-01-01"}')).status,409);

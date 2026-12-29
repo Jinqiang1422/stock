@@ -33,7 +33,7 @@ const base='http://127.0.0.1:'+(process.env.PORT||5188);
     await p.locator('.stamp').click();
     await p.locator('.source-row').first().waitFor();
     assert.match(await p.locator('#sourceList').innerText(),/2026-12-25 · 早于主快照/);
-    assert.match(await p.locator('#sourceList').innerText(),/沪市份额/);
+    assert.doesNotMatch(await p.locator('#sourceList').innerText(),/国家队跟踪|量化筛选/);
     await p.keyboard.press('Escape');
     await p.locator('#market button').first().click();
     assert.match(await p.locator('#modal').innerText(),/本机采样/);

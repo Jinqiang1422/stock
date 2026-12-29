@@ -7,7 +7,6 @@
 !/README.md
 !/AGENTS.md
 !/package.json
-!/pnpm-lock.yaml
 
 !/.githooks/
 !/.githooks/check-files
@@ -15,7 +14,6 @@
 !/.githooks/pre-push
 
 !/启动看板.cmd
-!/登录同花顺.cmd
 !/server.mjs
 !/stock.mjs
 
@@ -26,7 +24,6 @@
 !/scripts/setup-sequoia.py
 !/scripts/sequoia.py
 !/scripts/setup-aistock4a.py
-!/scripts/aistock4a.py
 !/scripts/stage_market.py
 
 !/src/
@@ -47,12 +44,12 @@
 !/src/market.mjs
 !/src/flow.mjs
 !/src/sequoia.mjs
+!/src/serenity.mjs
 !/src/model.mjs
 !/src/swing-track.mjs
 !/src/ai-screen.mjs
 !/src/aistock4a.mjs
 !/src/monitor.mjs
-!/src/national.mjs
 !/src/signals.mjs
 !/src/unlocks.mjs
 !/src/notify.mjs
@@ -71,7 +68,7 @@
 !/public/aistock4a.js
 !/public/flow.js
 !/public/sequoia.js
-!/public/national.js
+!/public/serenity.js
 !/public/pulse.js
 !/public/index.html
 !/public/style.css
@@ -97,7 +94,6 @@
 !/tests/sequoia.test.mjs
 !/tests/sequoia_test.py
 !/tests/pulse.test.mjs
-!/tests/national.test.mjs
 !/tests/monitor.test.mjs
 !/tests/checkpoints.test.mjs
 !/tests/signals.test.mjs
@@ -113,6 +109,7 @@
 !/tests/ui/aistock4a.cjs
 !/tests/ui/flow.cjs
 !/tests/ui/sequoia.cjs
+!/tests/ui/serenity.cjs
 !/tests/ui/pulse.cjs
 !/tests/ui/positions.cjs
 !/tests/review.test.mjs

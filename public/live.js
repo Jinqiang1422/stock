@@ -48,13 +48,12 @@ async function showSources(){
   const rows=[
     ['盘中报价','东方财富 · 每分钟',s.liveAt?stamp(s.liveAt):s.phase==='active'?'等待有效报价':'当前未提供盘中报价'],
     ['主力资金','东方财富 · 每分钟',s.flowClose?'仅盘后榜 · '+stamp(s.flowClose):stamp(s.flowAt)+lag(s.flowAt?.slice(0,10))],
-    ['每日精选、AI 选股、量化筛选与投研',s.unified?'统一收盘快照 · 东方财富定股票池与估值，新浪核对量价':'旧版快照 · 等待收盘核验',s.close+' · '+s.total+' 只'+(s.traded?'，有成交 '+s.traded+' 只':'')+' · 更新于 '+stamp(s.updated)],
+    ['每日精选、AI 选股与投研',s.unified?'统一收盘快照 · 东方财富定股票池与估值，新浪核对量价':'旧版快照 · 等待收盘核验',s.close+' · '+s.total+' 只'+(s.traded?'，有成交 '+s.traded+' 只':'')+' · 更新于 '+stamp(s.updated)],
     ['市场观察','主快照与历史截面',stamp(db.pulse?.date)+lag(db.pulse?.date)],
     ['形态扫描', (s.sharedScan?'知势快照 + '+s.provider+' 历史':s.provider||'等待行情')+(s.daily?' · 交易日 19:15':' · 手动'),stamp(s.scan)+lag(s.scan)+(s.scanBusy?' · 扫描中':'')],
     ['定向增发','AkShare · 随扫描查询','查询日 '+stamp(s.notice)],
     ['个股阶段','AIStock4A · 收盘核验后检查',stage+(s.stageFailed?.length?' · 未完成 '+s.stageFailed.join('、'):'')],
     ['行业指数','AIStock4A · 独立日线',(dates||'暂无有效记录')+lag(s.sectorStart)],
-    ['国家队跟踪','交易所及公开披露',stamp(s.national)+(s.missing?.length?' · 暂缺 '+s.missing.join('、'):'')],
     ['策略回测','本机模拟 · 按需重算',stamp(db.backtest?.end)+lag(db.backtest?.end)]
   ];
   panel.innerHTML='<p>北京时间 '+esc(stamp(s.now))+' · 盘中报价独立展示，评分与回测只使用已核验的收盘数据。</p>'+

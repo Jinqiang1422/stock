@@ -87,7 +87,7 @@ export function analyzePortfolio({rows,trades},{day,previousDate,previous,sector
     const toStop=distance===null?null:yuan(Math.max(0,cents(current)-cents(level)*p.qty));
     lines.push({id,name,closed:!p,sector:sectors.get(id.slice(2))||null,value:priced?current:null,
       pnl:yuan(net),reason,distance,toStop,locked:p?.qty!=null?p.qty-p.available:null,
-      status:!priced?'':p.mark.reference?'无成交参考':p.mark.price<=level?'已到止损线':p.mark.price>=p.upper?'已到止盈线':''});
+      status:!priced?'':p.mark.cached?'最近有效价暂估':p.mark.reference?'无成交参考':p.mark.price<=level?'已到止损线':p.mark.price>=p.upper?'已到止盈线':''});
   }
   lines.sort((a,b)=>(a.pnl??Infinity)-(b.pnl??Infinity));
   const open=lines.filter(x=>!x.closed);

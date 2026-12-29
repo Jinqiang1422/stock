@@ -37,3 +37,8 @@ test('发送结果不明时不重复群发，用户可以手动重试',async()=>
  assert.match((await push(d,'enable',input)).error,/未确认/);await push(d);assert.equal(n,1);
  assert.equal((await push(d,'retry')).lastSent,d.date);assert.equal(n,2);
 });
+test('暂停时只说明原因，省略买卖方案',()=>{
+ const msg=buildText({...d,picks:[],strategy:{cap:0,reasons:['趋势偏弱']}});
+ assert.match(msg,/暂停开仓。\n趋势偏弱/);
+ assert.doesNotMatch(msg,/ATR|跟踪启动价/);
+});

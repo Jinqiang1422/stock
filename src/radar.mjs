@@ -18,8 +18,7 @@ export function signalFor(quote, baseline, threshold, stamp) {
   return {price,time,change,ma20,flags};
 }
 export async function createRadar({storage,market,now=clock,fetchQuotes=quotes,fetchNews=announcements,loadBars=barsFor}) {
-  const initial = market().stocks.some(s => s.id === 'sz300476') ? ['sz300476'] : [];
-  let state = await storage.load() ?? {ids:initial,threshold:5,events:[],seen:{}};
+  let state = await storage.load() ?? {ids:[],threshold:5,events:[],seen:{}};
   let snapshots = {}, lastCheck = '', lastNews = '', nextNews = 0, busy = false, queue = Promise.resolve();
   let background;
   let priceWarning = '', newsWarning = '', storageWarning = '', checkingNews = false;

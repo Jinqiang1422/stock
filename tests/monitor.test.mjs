@@ -44,3 +44,22 @@ test('云端模拟多次冷启动共享去重，盘中每分钟四次采样',asy
  const e={triggerName:'stock-watch',payload:'positions',triggerTime:day+'T02:00:00Z'};
  await runWatch(e,conf);await runWatch(e,conf);assert.equal(count,8);assert.equal(messages.length,1);
 });
+
+test('盘中漏报只按 90 秒内最近有效价暂估，过期不沿用且不补发信号',async()=>{
+ let stamp=time,live=true,enabled=false,sent=0;
+ const m=await createMonitor({storage:memory([p]),stocks:()=>[s],now:()=>stamp,
+   bound:async()=>enabled,notify:async()=>{sent++},
+   getQuotes:async()=>live?new Map([[s.id,quote(11,stamp)]]):new Map()});
+ await m.tick();
+ live=false;enabled=true;stamp=day+'T10:00:15';await m.tick();
+ const state=await m.request({op:'status'});
+ assert.equal(state.rows[0].quote,null);
+ assert.deepEqual(state.rows[0].mark,{date:day,time:'10:00:00',price:11,cached:true});
+ assert.match(state.warning,/跳过/);
+ stamp=day+'T10:01:31';
+ assert.equal((await m.request({op:'status'})).rows[0].mark,null);
+ assert.equal(sent,0);
+ live=true;await m.tick();
+ assert.equal((await m.request({op:'status'})).rows[0].mark.cached,undefined);
+ assert.equal(sent,1);
+});

@@ -45,30 +45,22 @@ test('北京时间逐节点运行，隔离重入与重启；休市、午休、�
   for(const t of ['09:20','09:25','09:30','09:45','10:00','11:25','13:10','14:30','14:50','14:55','15:10']){
     h.set(stamp(t));await Promise.all([jobs.tick(),jobs.tick()]);await (await h.open()).tick();
   }
-  assert.deepEqual(calls,schedule.map(n=>n.time));assert.equal(jobs.status().rows.length,11);
-  h.set('2026-12-18T16:30:00');await jobs.tick();assert.equal(calls.length,12);assert.equal(calls.at(-1),'15:10');
+  assert.deepEqual(calls,schedule.map(n=>n.time));assert.equal(jobs.status().rows.length,7);
+  h.set('2026-12-18T16:30:00');await jobs.tick();assert.equal(calls.length,8);assert.equal(calls.at(-1),'15:10');
   assert.equal(jobs.status().rows[0].state,'missed');
 });
 test('失败时仅在本分钟重试，收盘等待 5 分钟，同日不重复完成',async()=>{
   let attempts=0;
   const h=harness(async()=>{if(++attempts<3)throw Error();return {state:'done'}});
-  let jobs=await h.open();h.set(stamp('09:25'));await jobs.tick();await jobs.tick();assert.equal(attempts,1);
-  h.set(stamp('09:26'));await jobs.tick();assert.equal(jobs.status().rows[1].state,'missing');
+  let jobs=await h.open();h.set(stamp('09:45'));await jobs.tick();await jobs.tick();assert.equal(attempts,1);
+  h.set(stamp('09:46'));await jobs.tick();assert.equal(jobs.status().rows[1].state,'missing');
   h.set(stamp('15:10'));await jobs.tick();jobs=await h.open();
   h.set(stamp('15:14'));await jobs.tick();assert.equal(attempts,2);
   h.set(stamp('15:15'));await jobs.tick();assert.equal(attempts,3);
   h.set(stamp('15:20'));await jobs.tick();assert.equal(attempts,3);
 });
-test('竞价盘口没有成交也能观测，但不向常规报价放行；开盘量不使用连续竞价数据',async()=>{
-  const data=Array(35).fill('0');
-  Object.assign(data,{1:'测试',2:'600000',4:'10',9:'9.97',19:'9.99',30:'20261217092003'});
-  const text=`v_${id}="${data.join('~')}";`;
-  assert.equal(parseQuotes(text).size,0);
-  const auction=await inspect('09:20',{getQuotes:async()=>parseQuotes(text,true)});
-  assert.match(auction.lines[0],/买一 9.97 \/ 卖一 9.99/);
-  assert.match((await inspect('09:25')).lines[0],/开盘 9.95.*100 手/);
-  for(const time of [stamp('09:24'),stamp('09:30'),prior+'T09:25:01'])assert.equal((await inspect('09:25',{},{time})).state,'retry');
-  assert.equal((await inspect('09:25',{},{lots:0})).state,'retry');
+test('精简时间表只执行持仓、买入确认、尾盘及收盘节点',()=>{
+  assert.deepEqual(schedule.map(n=>n.time),['09:30','09:45','13:10','14:30','14:50','14:55','15:10']);
 });
 test('指数允许三位小数且不要求股票手数，普通持仓报价规则不放宽',()=>{
   const data=Array(35).fill('0');
@@ -91,13 +83,11 @@ test('三次评估均核对精选、参考限价、已收分钟线和持仓风�
     assert.equal((await inspect(t,{...cfg,market:()=>({...market(),strategy:{cap:0}})})).state,'skip');
   }
 });
-test('持仓核对、T+1、到期复核，早盘与尾盘均使用对应节点行情',async()=>{
+test('持仓核对、T+1、到期复核，开盘与尾盘均使用对应节点行情',async()=>{
   assert.equal((await inspect('09:30')).state,'skip');
   assert.match((await inspect('09:30',{positions:()=>[pos]})).summary,/1 \/ 1/);
   assert.match((await inspect('14:55',{positions:()=>[{...pos,bought:date}]},{price:9})).lines[0],/止损.*T\+1/);
   assert.match((await inspect('14:55',{positions:()=>[{...pos,bought:'2026-10-12'}]})).lines[0],/复核日/);
-  assert.match((await inspect('10:00',{},{price:10.1})).summary,/沪深 300.*偏强/);
-  assert.match((await inspect('11:25')).summary,/跟踪池 1 只/);
   assert.match((await inspect('14:30',{},{price:10.1,high:10.2})).summary,/尾盘观察 1 只/);
   assert.equal((await inspect('14:30',{},{price:10.1,high:10.2,time:stamp('14:29')})).state,'retry');
 });

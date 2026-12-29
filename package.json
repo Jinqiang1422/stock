@@ -1,5 +1,4 @@
 {
-	"dependencies": {
-		"@hithink-tech/hithink-finance-cli": "0.2.9"
-	}
+  "private": true,
+  "scripts": {"test": "node --test tests/*.test.mjs", "build":"node server.mjs --build", "start":"node server.mjs"}
 }

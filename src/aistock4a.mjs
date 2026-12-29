@@ -2,7 +2,6 @@ import {spawn} from 'node:child_process';
 import {existsSync} from 'node:fs';
 import {readFile,writeFile,rename,mkdir,stat} from 'node:fs/promises';
 import {createInterface} from 'node:readline';
-import {setTimeout as wait} from 'node:timers/promises';
 import {clock,pathTo} from './market.mjs';
 
 const root=pathTo('data/aistock4a'), store=root+'/store', backend=root+'/upstream/backend';
@@ -12,43 +11,14 @@ const read=file=>readFile(store+'/'+file,'utf8').then(JSON.parse).catch(()=>null
 const stockCode=/^(sh6|sz[03]|bj[498])\d{5}$/;
 
 // Pass OS essentials only. Model settings, if configured, belong to the upstream instance.
-function launch(args,service=false){
+function launch(args){
   const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>
     /^(path|systemroot|windir|temp|tmp|home|userprofile|appdata|localappdata|lang|comspec|pathext)$/i.test(key)));
   Object.assign(env,{ASTOCK_DATA_DIR:store,APP_PROFILE:'oss',STORAGE_READ:'files',PYTHONUTF8:'1',PYTHONUNBUFFERED:'1'});
-  return spawn(python,args,{env,cwd:backend,windowsHide:true,stdio:[service?'pipe':'ignore','pipe','ignore'],
-    timeout:service?0:1800000});
+  return spawn(python,args,{env,cwd:backend,windowsHide:true,stdio:['ignore','pipe','ignore'],
+    timeout:1800000});
 }
 
-function workbench(){
-  let child,opening;
-  async function start(){
-    const proc=child=launch([pathTo('scripts/aistock4a.py')],true);
-    const port=await new Promise((resolve,reject)=>{
-      const timer=setTimeout(()=>{proc.kill();reject(Error('工作台启动超时'))},15000);
-      createInterface({input:proc.stdout}).on('line',line=>{
-        const m=/^@local (\d{1,5})$/.exec(line);
-        if(m){clearTimeout(timer);resolve(+m[1])}
-      });
-      const stop=()=>{
-        clearTimeout(timer);
-        if(child===proc){child=null;opening=null}
-        reject(Error('工作台未启动'));
-      };
-      proc.once('error',stop);proc.once('close',stop);
-    });
-    const url='http://127.0.0.1:'+port;
-    for(let i=0;i<40&&proc===child;i++){
-      try{
-        const result=await fetch(url+'/api/health',{signal:AbortSignal.timeout(600)});
-        if((await result.json()).data?.ok)return url;
-      }catch{}
-      await wait(125);
-    }
-    proc.kill();throw Error('工作台未就绪');
-  }
-  return ()=>opening??=start();
-}
 
 const subset=(r,keys)=>Object.fromEntries(keys.split(' ').map(k=>[k,r[k]]));
 const endOf=series=>series?.nodes?.at(-1)?.date;
@@ -185,7 +155,6 @@ export function stageCurrent(day,market,pool){
 }
 
 export function createAistock({market,positions,preview=false}){
-  const open=workbench();
   let status={running:false,failed:[]},cache,checkedDay;
   return async input=>{
     if(!installed())return {installed:false};
@@ -212,7 +181,6 @@ export function createAistock({market,positions,preview=false}){
     // Cross-checking a shortlist needs only public local snapshots, never the Python UI or the ledger.
     const local=input.op==='summary';
     if(local&&status.running)return null;
-    const url=preview||local?null:await open().catch(()=>null);
     if(!cache||cache.snapshot!==snapshot||Date.now()-cache.at>60000){
       const value=load(snapshot).catch(error=>{
         if(cache?.value===value)cache=null;
@@ -222,9 +190,9 @@ export function createAistock({market,positions,preview=false}){
     }
     const info=await cache.value;
     if(local)return status.running||snapshot!==market()?null:info;
-    if(!info)return {installed:true,url,status,canRun};
+    if(!info)return {installed:true,status,canRun};
     const {members,...data}=info;
-    const result={installed:true,url,status,canRun,data};
+    const result={installed:true,status,canRun,data};
     if(input.personal===true&&info.asOf===snapshot.date){
       const held=positions()?.map(p=>p.id)??null;
       const ids=new Set([...(held||[]),...(Array.isArray(input.watch)?input.watch:[])]);

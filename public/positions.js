@@ -17,7 +17,7 @@ function checkpointPanel(status){
  return `<div class="node-head"><h2>交易日监控时间表</h2><strong>${label}</strong><button class="link" id="nodeToggle" aria-controls="nodeList" aria-expanded="true">收起</button></div>
  <p>北京时间 · ${esc(status?.day||'交易日')} · 09:30–11:30、13:00–15:00 持续检查止盈与止损</p>
  ${status?.warning?'<p class="warning">'+esc(status.warning)+'</p>':''}
- <div id="nodeList"><div class="node-grid">${list}</div><p>竞价和早盘跟踪持仓、自动盯盘及有效精选。三次买入评估仅核对前日精选，尾盘观察不替代正式选股。结果仅本机可见，不自动下单。</p></div>`;
+ <div id="nodeList"><div class="node-grid">${list}</div><p>三次买入评估仅核对前日精选，尾盘观察不替代正式选股。结果仅本机可见，不自动下单。</p></div>`;
 }
 function showCheckpoints(status){
  const panel=$('#checkpoints');if(!panel)return;
@@ -32,7 +32,7 @@ function showCheckpoints(status){
 }
 function holdings(){
  $('#stale').innerHTML='';
- $('#content').innerHTML=`<div class="heading"><div class="line"><h1>持仓监控</h1><span class="date">本机服务</span></div><button id="newPosition" class="primary" disabled>${ico('plus',17)} 登记买入</button></div><section class="surface checkpoints" id="checkpoints"></section><section id="portfolio" aria-live="polite"></section>`;
+ $('#content').innerHTML=`<div class="heading"><div class="line"><h1>持仓监控</h1><span class="date">本机服务</span></div><button id="newPosition" class="primary" disabled>${ico('plus',17)} 登记买入</button></div><section id="portfolio" aria-live="polite"></section><section class="surface checkpoints" id="checkpoints"></section>`;
  showCheckpoints();
  if(!online){$('#portfolio').innerHTML='<div class="surface empty">离线快照不含持仓信息。请双击「启动看板.cmd」使用盘中监控。</div>';return}
  $('#newPosition').onclick=()=>editPosition();refreshPositions();
@@ -42,11 +42,14 @@ async function refreshPositions(){
  try{
   const data=await positionsApi({op:'status'});
   if(!area.isConnected||positionsVersion!==version)return;
-  portfolio=data;showCheckpoints(data.checkpoints);paintPositions();
+  portfolio=data;showCheckpoints(data.checkpoints);
+  const key=data.rows.map(p=>p.id).sort().join(',');
+  if(key!==unlockKey){unlockKey=key;unlockData=null;unlockPending=null}
+  paintPositions();
   if(data.rows.length&&(!unlockData||Date.now()>=unlockExpiry||unlockData.start!==cnClock().slice(0,10)))void loadUnlocks().then(()=>{
     if(view==='holdings'&&area.isConnected&&version===positionsVersion)paintPositions();
   });
- }catch(e){if(area.isConnected&&positionsVersion===version){showCheckpoints({warning:'连接中断，无法确认节点状态。'});$('#newPosition').disabled=true;area.innerHTML=`<div class="warning">${esc(e.message==='Failed to fetch'?'未连接到监控服务，请重新启动看板。':e.message)}</div>`}}
+ }catch(e){if(area.isConnected&&positionsVersion===version){showCheckpoints({warning:'连接中断，无法确认节点状态。'});$('#newPosition').disabled=true;area.rendered=null;area.innerHTML=`<div class="warning">${esc(e.message==='Failed to fetch'?'未连接到监控服务，请重新启动看板。':e.message)}</div>`}}
 }
 const moneyFormat=new Intl.NumberFormat('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2});
 const cashText=n=>Number.isFinite(n)?moneyFormat.format(n):'—';
@@ -56,10 +59,10 @@ let tradeFilter='',tradeLimit=20;
 function holdingRow(p){
  const legacy=p.qty==null;
  const ratio=legacy?(p.mark?(p.mark.price/p.cost-1)*100:null):p.returnPct;
- const priced=p.mark?`${fix(p.mark.price)}<small>${p.mark.time||p.mark.date.slice(5)+(p.mark.reference?' 无成交参考':' 收盘')}</small>`:'—';
+ const priced=p.mark?`${fix(p.mark.price)}<small>${p.mark.cached?'暂估 ':''}${p.mark.time||p.mark.date.slice(5)+(p.mark.reference?' 无成交参考':' 收盘')}</small>`:'—';
  const actions=legacy?`<button class="blue" data-opening="${p.id}">补录股数</button><button class="muted" data-remove="${p.id}">移除</button>`:
    `<button class="blue" data-buy="${p.id}">买入</button><button class="blue" data-sell="${p.id}">卖出</button>`;
- return `<tr><td><b>${esc(p.name)}</b><small>${code(p.id)} · ${p.bought}</small>${p.review?`<small>第 20 日复核 ${p.review}</small>`:''}</td>
+ return `<tr><td><button class="stocklink" data-action="stock" data-id="${p.id}">${esc(p.name)}</button><small>${code(p.id)} · ${p.bought}</small>${p.review?`<small>第 20 日复核 ${p.review}</small>`:''}</td>
  <td data-label="持有 / 可卖">${legacy?'<span class="muted">待补录</span>':p.qty+'<small>可卖 '+p.available+'</small>'}</td>
  <td data-label="每股成本">${p.cost}<small>${legacy?'':cashText(p.basis)+' 元'}</small></td>
  <td data-label="现价 / 市值">${priced}${!legacy&&p.value!=null?`<small>市值 ${cashText(p.value)}</small>`:''}</td>
@@ -74,7 +77,7 @@ function ledgerPanel(trades){
  const shown=trades.filter(t=>!tradeFilter||t.id===tradeFilter);
  const subtotal=shown.reduce((sum,t)=>sum+Math.round(t.pnl*100),0)/100;
  return `<section class="surface list positionList ledger">
- <div class="listhead"><h2>交易明细 <span class="muted">${shown.length} 笔</span></h2>
+ <div class="listhead"><h2>${tradeFilter?`筛选结果 · ${shown.length} 笔`:'成交记录'}</h2>
  ${trades.length?`<select id="tradeFilter" aria-label="按股票筛选交易"><option value="">全部股票</option>${[...stocks].map(([id,n])=>`<option value="${id}" ${id===tradeFilter?'selected':''}>${esc(n)} ${code(id)}</option>`).join('')}</select>`:''}</div>
  ${tradeFilter?`<p class="tradeHint">该股累计已实现盈亏 <b class="${color(subtotal)}">${profitText(subtotal)} 元</b></p>`:''}
  ${shown.length?`<div class="scroll"><table><thead><tr><th>股票 / 成交日</th><th>方向</th><th>成交价</th><th>股数</th><th>成交额</th><th>税费</th><th>本笔盈亏</th><th>剩余股数 / 成本</th><th>操作</th></tr></thead>
@@ -102,7 +105,7 @@ function signalPanel(rows,active,mark){
  ${notes||'<p class="tradeHint">交易时段内自动检查，上午 09:35、下午 13:05 起使用本时段已收完的 K 线。</p>'}
  <p class="tradeHint">${active?'成交量与前 5 个交易日同一时段比较。':''}卖出、持有、继续买入分别按每股每日一次推送。大盘暂停开仓时不提示加仓。</p></section>`;
 }
-let reviewTab='',shock=3,roundWindow=20;
+let reviewTab='',roundWindow=20;
 const weightText=n=>Number.isFinite(n)?fix(n,1)+'%':'—';
 function reviewLines(r){
  const missing=r.lines.filter(x=>x.reason).length;
@@ -113,12 +116,6 @@ function reviewLines(r){
  <span>${x.distance==null?'—':weightText(Math.max(0,x.distance))}${x.status?'<small class="'+(x.distance<=0?'down':'up')+'">'+x.status+'</small>':''}</span>
  <span>${cashText(x.toStop)}</span></div>`).join('')||'<p>当天无持仓或成交。</p>'}
  <p>当日贡献 = 现市值 − 前收盘持股市值 + 卖出额 − 买入额 − 当日税费。未计分红送转。到线回撤按现价跌至原止损线估算，已达线的部分记 0，仍可能继续亏损。未考虑跳空、滑点与卖出限制。</p>`;
-}
-function reviewGroups(r){
- if(!r.groups.length)return '<p>需要完整的同日持仓市值才能计算集中度。</p>';
- return `<div class="prControl"><span>单个行业下跌，其他持仓不变</span>${[1,3,5,10].map(n=>`<button data-shock="${n}" aria-pressed="${n===shock}">−${n}%</button>`).join('')}</div>
- ${r.groups.map(g=>`<div class="prGroup"><span><b>${esc(g.name||'行业未知')}</b><small>${esc(g.names.join('、'))}</small></span><span><b>${weightText(g.weight)}</b><i><em style="width:${g.weight}%"></em></i></span><span class="down">${g.name?profitText(-Math.round(g.value*shock)/100)+' 元':'—'}</span></div>`).join('')}
- <p>行业取自 ${r.sectorDate} 东方财富本地快照。占比按持股市值计算，不含现金。逐行模拟该行业单独下跌的影响，未知行业不做推算。</p>`;
 }
 function reviewRounds(all){
  if(!all.length)return '<p>清仓后会在这里显示完整买卖记录。分批卖出计入同一轮。</p>';
@@ -137,10 +134,10 @@ function portfolioPanel({review:r,reviewError}){
  const breached=open.filter(x=>x.distance!=null&&x.distance<=0).length;
  const incomplete=r.lines.filter(x=>x.reason).length;
  const largestSector=r.groups.find(g=>g.name);
- const panes={day:'盈亏明细',risk:'行业压力测试',rounds:'清仓复盘'};
- const content=reviewTab==='day'?reviewLines(r):reviewTab==='risk'?reviewGroups(r):reviewTab==='rounds'?reviewRounds(r.rounds):'';
+ const panes={day:'盈亏明细',rounds:'清仓复盘'};
+ const content=reviewTab==='day'?reviewLines(r):reviewTab==='rounds'?reviewRounds(r.rounds):'';
  return `<section class="surface prPanel" id="portfolioReview"><div class="prTop"><h2>持仓复盘</h2><span>${r.day} · 按持股市值计算</span>${breached?'<strong class="down">'+breached+' 只已到止损线</strong>':''}</div>
- <div class="prStats"><div>当日盈亏（元）<b class="${color(r.daily)}">${profitText(r.daily)}</b></div>
+ <div class="prStats"><div>当前持仓<b>${open.length} 只</b></div>
  <div>最大持仓${leaders.length?' · '+esc(leaders[0].name):''}<b>${weightText(leaders[0]?.weight)}</b></div>
  ${open.length>3?'<div>前三只合计占比<b>'+weightText(r.topWeight)+'</b></div>':'<div>最大已知行业'+(largestSector?' · '+esc(largestSector.name):'')+'<b>'+weightText(largestSector?.weight)+'</b></div>'}
  <div>到止损线回撤（元）<b>${open.length?cashText(r.toStop):'—'}</b></div></div>
@@ -151,42 +148,40 @@ function portfolioPanel({review:r,reviewError}){
 function paintPositions(){
  const {active,bound,rows,lastCheck,warning,trades,summary:s,revision}=portfolio;
  const area=$('#portfolio');if(!area)return;
- if(!s){area.innerHTML='<p class="warning">请重启本机看板服务以使用交易记录。</p>';return}
+ if(!s){area.rendered=null;area.innerHTML='<p class="warning">请重启本机看板服务以使用交易记录。</p>';return}
  $('#newPosition').disabled=false;
- const records=rows.flatMap(p=>['profit','loss'].filter(k=>p[k]).map(k=>({...p[k],id:p.id,name:p.name,side:k}))).sort((a,b)=>b.at.localeCompare(a.at));
  const mark={sent:'飞书已接收',failed:'发送失败，触发持续时重试',unknown:'未确认送达，请检查群消息'};
+ const cached=rows.filter(p=>p.mark?.cached).length;
  const status=!rows.length?'暂无持仓':active?'盘中检查中':'非监控时段';
  const markup=`<section class="surface pnlSummary"><div class="stats">
- ${[['持仓市值',s.value],['浮动盈亏',s.floating],['累计已实现盈亏',s.realized],['累计总盈亏',s.total]].map(([label,n],i)=>`<div><span>${label}（元）</span><b class="${i?color(n):''}">${i?profitText(n):cashText(n)}</b></div>`).join('')}</div>
+ ${[['持仓市值',s.value],['当日盈亏',portfolio.review?.daily],['浮动盈亏',s.floating],['累计已实现盈亏',s.realized],['累计总盈亏',s.total]].map(([label,n],i)=>`<div><span>${label}（元）</span><b class="${i?color(n):''}">${i?profitText(n):cashText(n)}</b></div>`).join('')}</div>
  <div class="monitorLine"><span>${ico('chart',17)} ${status}${active&&lastCheck?' · '+esc(lastCheck.slice(11)):''}</span><span>每 15 秒检查 · 止盈 +10% / 止损 −5%</span><button class="link" data-action="feishu">飞书${bound?'已绑定':'未绑定'} ${ico('arrow',14)}</button></div></section>
  ${s.missing||s.unpriced?`<p class="warning">${s.missing?s.missing+' 只原持仓待补录股数。':''}${s.unpriced?s.unpriced+' 只持仓暂无有效估值。':''}市值、浮动盈亏和总盈亏待数据齐全后显示。</p>`:''}
- ${!bound?'<p class="warning">飞书尚未绑定，无法发送持仓提醒。</p>':''}${warning&&active?`<p class="warning">${esc(warning)}</p>`:''}
- ${portfolioPanel(portfolio)}
+ ${!bound?'<p class="warning">飞书尚未绑定，无法发送持仓提醒。</p>':''}${warning&&active?`<p class="warning">${esc(warning)}${cached?`其中 ${cached} 只用 90 秒内最近有效价暂估盈亏。`:''}</p>`:''}
  <div class="surface list positionList"><div class="listhead"><h2>我的持仓 <span class="muted">${rows.length} 只</span></h2><span class="muted">手动记账 · 单位为元、股</span></div>
  ${!rows.length?`<div class="empty"><span class="signal blue">${ico('target',32)}</span><h2>${trades.length?'当前已清仓':'还没有登记持仓'}</h2><p>按已成交的价格和股数记账，自动计算成本、盈亏与提醒价。</p><button class="primary" id="firstPosition">登记买入</button></div>`:`<div class="scroll"><table><thead><tr><th>股票 / 最近买入</th><th>持有 / 可卖</th><th>每股成本</th><th>现价 / 市值</th><th>浮动盈亏</th><th>已实现盈亏</th><th>止盈 / 止损</th><th>操作</th></tr></thead><tbody>${rows.map(holdingRow).join('')}</tbody></table></div>`}</div>
+ ${portfolioPanel(portfolio)}
  ${signalPanel(rows,active,mark)}
- ${rows.length?`<section class="surface list positionList unlockBox"><div class="listhead"><h2>持仓解禁日历</h2><a href="#unlocks" class="link">查看全市场 ${ico('arrow',14)}</a></div>${unlockSummary(rows.map(p=>p.id))}</section>`:''}
- ${ledgerPanel(trades)}
- ${rows.some(p=>p.signals)?`<section class="surface list positionList intradaySignals"><div class="listhead"><h2>技术提醒记录</h2><span class="muted">每类保留最近一次</span></div>
- ${rows.flatMap(p=>Object.values(p.signals||{}).map(r=>({...r,name:p.name}))).sort((a,b)=>b.at.localeCompare(a.at)).map(r=>`<article><div><b>${esc(r.name)}</b> · ${esc(r.label)}</div><div><p>${esc(r.reason)}</p><small>${esc(r.detail)}</small><small>${esc(r.quoteTime.replace('T',' '))} · 报价 ${fix(r.price)} 元 · ${mark[r.state]}</small></div></article>`).join('')}</section>`:''}
- ${records.length?`<div class="surface list positionList"><div class="listhead"><h2>最近触发记录</h2></div>${records.map(r=>`<div class="alertRow"><span class="${r.side==='profit'?'up':'down'}">${r.side==='profit'?'止盈':'止损'}</span><b>${esc(r.name)} · ${fix(r.price)} 元</b><span>${r.quoteTime.replace('T',' ')}</span><span>${mark[r.state]}</span></div>`).join('')}</div>`:''}
- <div class="surface positionNotes"><h3>记账与提醒规则</h3><p>按成交日期计算，同日按录入顺序。买入税费计入加权平均成本，卖出按比例结转成本并扣除卖出税费。累计总盈亏 = 已实现盈亏 + 浮动盈亏。未计未来卖出费用及分红送转。</p>
+ ${rows.length?`<section class="surface list positionList unlockBox"><div class="listhead"><h2>持仓解禁提醒</h2><span class="muted">未来 30 天</span></div>${unlockSummary(rows.map(p=>p.id))}</section>`:''}
+ <details class="surface homeMore" id="ledgerDetails"><summary>交易明细 · ${trades.length} 笔</summary>${ledgerPanel(trades)}</details>
+ <details class="surface homeMore" id="ledgerRules"><summary>记账与提醒规则</summary><div class="positionNotes"><p>按成交日期计算，同日按录入顺序。买入税费计入加权平均成本，卖出按比例结转成本并扣除卖出税费。累计总盈亏 = 已实现盈亏 + 浮动盈亏。未计未来卖出费用及分红送转。</p>
  <p>优先按当日有效报价估值，午休和收盘后可使用该时段末的报价，缺失时使用标明日期的收盘价。仅盘中有效报价触发飞书提醒，每股每日每个方向一次。需保持联网并运行服务，短暂触价可能漏报。</p>
- <p>交易记录加密保存在本机。不会向券商下单，飞书提醒不包含股数或交易明细。</p></div>`;
- if(area.innerHTML!==markup){
+ <p>交易记录加密保存在本机。不会向券商下单，飞书提醒不包含股数或交易明细。</p></div></details>`;
+ if(area.rendered!==markup){
    const scrolls=[...area.querySelectorAll('.scroll')].map(el=>el.scrollLeft);
    const roundScroll=area.querySelector('.prRounds')?.scrollTop||0;
-   area.innerHTML=markup;
+   const opened=[...area.querySelectorAll('details[open][id]')].map(d=>d.id);
+   area.innerHTML=markup;area.rendered=markup;
+   for(const id of opened)if(document.getElementById(id))document.getElementById(id).open=true;
    if(area.querySelector('.prRounds'))area.querySelector('.prRounds').scrollTop=roundScroll;
    area.querySelectorAll('.scroll').forEach((el,i)=>el.scrollLeft=scrolls[i]||0);
  }
  for(const button of area.querySelectorAll('.prControl button'))button.onclick=()=>{
-   const {pr,shock:drop,rounds}=button.dataset;
+   const {pr,rounds}=button.dataset;
    if(pr)reviewTab=reviewTab===pr?'':pr;
-   if(drop)shock=Number(drop);
    if(rounds)roundWindow=Number(rounds);
    paintPositions();
-   const selector=pr?'[data-pr="'+pr+'"]':drop?'[data-shock="'+drop+'"]':'[data-rounds="'+rounds+'"]';
+   const selector=pr?'[data-pr="'+pr+'"]':'[data-rounds="'+rounds+'"]';
    area.querySelector(selector)?.focus({preventScroll:true});
  };
  if($('#firstPosition'))$('#firstPosition').onclick=()=>editPosition();

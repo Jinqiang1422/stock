@@ -1,6 +1,5 @@
 import { readFile, writeFile, rename, unlink } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { execFile } from 'node:child_process';
 import { daily, json, pathTo } from './market.mjs';
 import { adjusted, analyse } from './model.mjs';
 
@@ -15,28 +14,6 @@ export async function saveJson(file, data) {
 }
 export const readJson = file => readFile(file, 'utf8').then(JSON.parse);
 const cacheFile = pathTo('data/research.json');
-const cli = pathTo('node_modules/@hithink-tech/hithink-finance-cli/dist/cli/main.js');
-const codeOf = id => `${id.slice(2)}.${id.slice(0,2).toUpperCase()}`;
-function hithink(...args) {
-  return new Promise(resolve => {
-    execFile(process.execPath, [cli, ...args, '--format', 'json'],
-      { windowsHide: true, timeout: 12000, maxBuffer: 2_000_000 }, (error, stdout) => {
-        try {
-          const response = JSON.parse(stdout);
-          resolve(response.ok ? response.data : null);
-        } catch { resolve(null); }
-      });
-  });
-}
-let authCheck, authUntil = 0;
-export function connected() {
-  if (Date.now() > authUntil) {
-    authCheck = hithink('auth', 'status').then(status => status?.connected === true);
-    authUntil = Date.now() + 30000;
-  }
-  return authCheck;
-}
-
 // Compare one common reporting period. Only switch once most companies have filed.
 export function periods(date) {
   const year = Number(date.slice(0,4));
@@ -107,41 +84,7 @@ export async function universe(market) {
   pending = buildUniverse(market).finally(() => { pending = null; });
   return pending;
 }
-export const defaults = { growth:30, pe:20, amount:2, revenue:0, cash:true };
-export function screen(market, data, criteria = {}) {
-  if (data.date !== market.date) throw Error('行情与估值日期不一致');
-  const rules = {...defaults, ...criteria};
-  if (![rules.growth,rules.pe,rules.amount,rules.revenue].every(Number.isFinite) || rules.amount < 0 || rules.pe <= 0 || typeof rules.cash !== 'boolean') throw Error('筛选参数无效');
-  const matches = [];
-  for (const stock of market.stocks) {
-    const f = data.rows[stock.id];
-    if (!f || /ST|退|^[NC]/i.test(stock.name) || !(stock.close > 0 && stock.amount > 0 && stock.amount >= rules.amount*10000)) continue;
-    if (!(f.profit > 0 && f.pe > 0 && f.pe < rules.pe && Number.isFinite(f.growth) && f.growth > rules.growth)) continue;
-    if (!Number.isFinite(f.revenueGrowth) || f.revenueGrowth < rules.revenue || (rules.cash && !(f.cashPerShare > 0))) continue;
-    matches.push({...stock,...f});
-  }
-  matches.sort((a,b) => b.amount - a.amount || a.id.localeCompare(b.id));
-  return {date:data.date,period:data.period,total:market.stocks.length,covered:Object.keys(data.rows).length,rules,matches};
-}
-
-async function supplementalNotices(id) {
-  if (await connected()) {
-    const result = await hithink('news','notice-list','--thscode',codeOf(id),'--limit','10');
-    if (result?.items?.length) return result.items.map(item => ({
-      date:item.date, title:item.title, source:'同花顺',
-      url:/^https?:\/\/news\.10jqka\.com\.cn\//i.test(item.pc_url) ? item.pc_url.replace(/^http:/,'https:') : null
-    }));
-  }
-  return null;
-}
 export async function announcements(id){
-  try{return await publicNotices(id)}catch(error){
-    const items=await supplementalNotices(id);
-    if(!items)throw error;
-    return items;
-  }
-}
-async function publicNotices(id){
   const response = await json('https://np-anotice-stock.eastmoney.com/api/security/ann?sr=-1&page_size=10&page_index=1&ann_type=A&client_source=web&stock_list='+id.slice(2));
   return response.data.list.filter(item => /^AN\d+$/.test(item.art_code)).map(item => ({
     date:item.notice_date.slice(0,10), title:item.title, source:'东方财富',
@@ -157,22 +100,10 @@ async function quarterly(id,day) {
 export function technical(bars) {
   const stats = analyse(bars);
   if (!stats) return null;
-  const {ma5,ma20,volRatio,trades} = stats;
+  const {ma5,ma20,volRatio} = stats;
   const close = bars.at(-1)[2];
   const change = count => bars.length > count ? 100*(close/bars.at(-count-1)[2]-1) : null;
-  // Skip overlapping trades and compound realized returns after the model's round-trip costs.
-  let equity = 1, peak = 1, drawdown = 0, lastExit = '', wins = 0, count = 0;
-  for (const trade of [...trades].reverse()) {
-    if (trade.date <= lastExit) continue;
-    equity *= 1+trade.next/100;
-    peak = Math.max(peak,equity);
-    drawdown = Math.min(drawdown,100*(equity/peak-1));
-    lastExit = trade.exit;
-    count++;
-    if (trade.next > 0) wins++;
-  }
-  return {ma5,ma20,volRatio,change5:change(5),change20:change(20),change60:change(60),
-    simulation:{count,wins,hits:stats.hits,stops:stats.stops,net:100*(equity-1),drawdown,start:bars[Math.max(20,bars.length-242)][0],end:bars.at(-1)[0]}};
+  return {ma5,ma20,volRatio,change5:change(5),change20:change(20),change60:change(60)};
 }
 export async function barsFor(stock, market) {
   if(stock.traded===false)throw Error('当日无成交');
@@ -183,9 +114,9 @@ export async function barsFor(stock, market) {
 export async function research(market,id,loadBars=barsFor) {
   const stock = market.stocks.find(s => s.id === id);
   if (!stock) throw Error('行情列表中没有该股票');
-  const [financials,notices,trend,values,authorized] = await Promise.all([
+  const [financials,notices,trend,values] = await Promise.all([
     quarterly(id,market.date).catch(() => []), announcements(id).catch(() => null),
-    loadBars(stock,market).then(technical).catch(() => null), universe(market).catch(() => null),connected()
+    loadBars(stock,market).then(technical).catch(() => null), universe(market).catch(() => null)
   ]);
   const fallback = values?.rows[id];
   const valuation = market.unified||fallback ? {pe:market.unified?stock.pe:fallback.pe,
@@ -199,5 +130,5 @@ export async function research(market,id,loadBars=barsFor) {
     if (latest.profit > 0 && latest.cashPerShare != null && latest.cashPerShare <= 0) insights.push('本期盈利，但经营现金流未转正，需核对回款。');
   }
   if (trend) insights.push(`收盘价较 20 日均线${stock.close >= trend.ma20 ? '高' : '低'} ${Math.abs(100*(stock.close/trend.ma20-1)).toFixed(2)}%，当日成交量为此前 5 日均量的 ${trend.volRatio.toFixed(2)} 倍。`);
-  return {date:market.date, stock, authorized, valuation, financials, trend, insights, notices};
+  return {date:market.date, stock, valuation, financials, trend, insights, notices};
 }

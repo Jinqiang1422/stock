@@ -8,6 +8,8 @@ const screenshots=resolve(root,'data/screenshots');
  try{
   const p=await b.newPage({viewport:{width:1440,height:980}});
   const problems=[];p.on('pageerror',e=>{console.log(e);problems.push(e.toString())});
+  const closeDay=require('../../data/market.json').date;
+  await p.clock.install({time:new Date(closeDay+'T22:00:00+08:00')});
   await p.goto('http://127.0.0.1:'+(process.env.PORT||5188)+'/');
   await p.screenshot({path:resolve(screenshots,'desktop.png'),fullPage:true});
   p.setDefaultTimeout(3000);
@@ -18,7 +20,8 @@ const screenshots=resolve(root,'data/screenshots');
     assert.equal(await p.locator('.policy-panel li a').count(),policy.events.length+policy.pending.length);
     await p.locator('.policy-panel summary').click();
   }
-  const count=await p.locator('.card-hit').count();
+  await p.click('#mainNav a[href="#picks"]');await p.locator('.decision').waitFor();
+  const count=await p.locator('.card-hit:visible').count();
   assert.ok(count<=3);
   if(count){
   await p.locator('.card-hit').nth(Math.min(1,count-1)).click();
@@ -71,44 +74,60 @@ const screenshots=resolve(root,'data/screenshots');
     await p.setViewportSize({width:1440,height:980});
     await p.screenshot({path:resolve(screenshots,'portfolio.png')});
   }
-  assert.equal(await p.locator('nav > a').count(),3);
-  await p.locator('#mainNav [data-group="market"] summary').click();
-  await p.locator('nav a[href="#national"]').click();
-  await p.locator('#ntBody').waitFor();
-  if(await p.locator('#ntFund').count()){
-    await p.locator('[data-nt="funds"]').click();
-    assert.equal(await p.locator('#ntDetails tbody tr').count(),await p.locator('#ntFund option').count());
-    await p.locator('[data-nt-day]').last().click();
-    assert.equal(await p.locator('#ntDetails tbody tr').count(),20);
-    await p.setViewportSize({width:360,height:830});
-    for(const tab of ['daily','funds','buys','stocks']){
-      await p.locator('[data-nt="'+tab+'"]').click();
-      assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth),360);
-    }
-    if(await p.locator('#ntSearch').count()){
-      await p.fill('#ntSearch','未知股票代码');
-      assert.equal(await p.locator('#ntRows tbody tr').count(),0);
-      await p.fill('#ntSearch','');
-    }
-    await p.setViewportSize({width:1440,height:980});
-  }
+  assert.equal(await p.locator('nav > a').count(),4);
   await p.locator('#mainNav a[href="#watch"]').click();await p.locator('.primary').click();await p.fill('#query','600519');await p.locator('.result .star').click();await p.locator('.stocklink').waitFor();
-  await p.locator('#mainNav a[href="#home"]').click();await p.locator(count?'.pick.selected':'.plan-empty').waitFor();
+  await p.locator('#mainNav a[href="#picks"]').click();await p.locator(count?'.pick.selected':'.plan-empty').waitFor();
   await p.reload(); await p.locator(count?'.pick.selected':'.plan-empty').waitFor();
   for(let w of [1280,1080,960,780,600,390,360]){
    await p.setViewportSize({width:w,height:830});
    if(w===390||w===1080)await p.screenshot({path:resolve(screenshots,`screen${w}.png`),fullPage:true});
    assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth),w);
   }
-  await p.goto(require('node:url').pathToFileURL(resolve(root,'index.html')).href);
-  assert.equal(await p.locator('.card-hit').count(),count);
-  const day=require('../../data/market.json').date;
-  await p.clock.install({time:new Date(day+'T22:00:00+08:00')});
+  await p.goto(require('node:url').pathToFileURL(resolve(root,'index.html')).href+'#picks');
+  assert.equal(await p.locator('.card-hit:visible').count(),count);
   await p.reload();
   assert.equal(await p.locator('.warning').count(),0);
   await p.clock.fastForward(8*86400000);
   await p.locator('.warning').waitFor();
   assert.equal(await p.locator('h1').innerText(),'历史精选');
+  // Exercise a valid signal even when the local strategy is currently in cash.
+  await p.route('**/api/evidence',route=>{
+    const {ids}=route.request().postDataJSON();
+    return route.fulfill({json:{rows:Object.fromEntries(ids.map(id=>[id,{stage:null,patterns:[],funds:null}]))}});
+  });
+  await p.route('**/api/research',r=>r.fulfill({status:503,json:{problem:'测试隔离'}}));
+  await p.clock.setFixedTime(new Date(closeDay+'T22:00:00+08:00'));
+  const fixture='http://127.0.0.1:'+(process.env.PORT||5188)+'/';
+  await p.route(fixture,async route=>{
+    const response=await route.fetch();
+    const html=await response.text();
+    const tag='<script type="application/json" id="snapshot">';
+    const start=html.indexOf(tag)+tag.length,end=html.indexOf('</script>',start);
+    const db=JSON.parse(html.slice(start,end));
+    db.incomplete=false;
+    Object.assign(db.strategy,{cap:15,problem:null,originalPicks:[],reasons:[]});
+    const id=db.stocks[0][0];
+    db.picks=[id];
+    db.history[id]=Array.from({length:60},()=>[db.date,10,10.1,10.2,9.8,1000]);
+    db.analysis[id]={buy:10,lower:9.5,upper:11,weight:5,atr:0.15,atrPct:1.5,sector:'测试行业',strength:2,pe:10,growth:10,trades:[],hits:0,stops:0,score:70,gain:2,net:0,period:db.date,disclosed:db.date,factors:[40,50,60,70,80,90]};
+    await route.fulfill({response,body:html.slice(0,start)+JSON.stringify(db)+html.slice(end)});
+  });
+  await p.goto(fixture);
+  await p.click('nav a[href="#picks"]');
+  await p.locator('.card-hit').click();
+  await p.locator('.plot svg').waitFor();
+  await p.locator('#studyEvidence a[href="#flow"]').waitFor();
+  assert.equal(await p.locator('#studyEvidence a').count(),4);
+  assert.equal(await p.locator('#dailyCompare').count(),1);
+  await p.click('[data-action="score"]');
+  assert.equal(await p.locator('.factor').count(),6);
+  await p.keyboard.press('Escape');
+  await p.click('.studyPick');
+  await p.waitForSelector('#studyResult');
+  await p.evaluate(()=>{db.incomplete=true});
+  await p.click('nav a[href="#picks"]');
+  await p.getByText('数据待核验',{exact:true}).waitFor();
+  assert.equal(await p.locator('.card-hit,.studyPick').count(),0);
   assert.equal(problems.length,0);
   console.log('PASS: charts, detail, simulation, watchlist, search, seven layout widths, offline snapshot and expiry.');
  }finally{await b.close()}

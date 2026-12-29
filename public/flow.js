@@ -1,7 +1,7 @@
 let flowField='inflow',flowState=null;
 function flowPage(){
   $('#stale').innerHTML='';
-  $('#content').innerHTML=`<div class="heading"><div class="line"><h1>主力资金</h1><span class="date">沪深京 A 股</span></div><a class="link" href="#home">返回每日精选</a></div>
+  $('#content').innerHTML=`<div class="heading"><div class="line"><h1>主力资金</h1><span class="date">沪深京 A 股</span></div><a class="link" href="#picks">返回每日精选</a></div>
     <div id="flowStatus" role="status">${online?'正在读取盘中行情…':'离线页不采集盘中行情。请双击「启动看板.cmd」后打开「市场 → 主力资金」。'}</div>
     <div id="flowBoard"></div>`;
   flowState=null;

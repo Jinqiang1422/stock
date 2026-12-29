@@ -9,7 +9,7 @@ const sxRules={
 };
 function sequoiaPage(){
   $('#stale').innerHTML='';
-  $('#content').innerHTML=`<div class="heading"><div class="line"><h1>形态扫描</h1><span class="date">Sequoia-X</span></div><a class="link" href="#home">返回每日精选</a></div>
+  $('#content').innerHTML=`<div class="heading"><div class="line"><h1>形态扫描</h1><span class="date">Sequoia-X</span></div><a class="link" href="#picks">返回每日精选</a></div>
     <div id="sx"><div role="status">${online?'正在读取扫描结果…':'离线页不执行扫描。请启动本机看板。'}</div></div>`;
   if(!online)return;
   const root=$('#sx');

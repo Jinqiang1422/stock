@@ -71,6 +71,18 @@ export async function createMonitor({storage,notify,bound,stocks,marketDate=()=>
   let observed=new Map(),lastCheck='',warning='',queue=Promise.resolve(),busy=false;
   let referenceKey='',retryAt=0;
   const samples=new Map();
+  // Brief feed gaps may use a recent price for valuation only. Alert paths
+  // read the current poll exclusively, including asynchronous bar checks.
+  const lastPrices=new Map();
+  function clearPrice(id){
+    observed.delete(id);
+    lastPrices.delete(id);
+  }
+  function displayPrice(p,stamp){
+    const prior=evaluate(p,lastPrices.get(p.id),stamp);
+    if(!prior||prior.time>stamp.slice(0,19))return null;
+    return {price:prior.price,date:prior.time.slice(0,10),time:prior.time.slice(11),cached:true};
+  }
   let scanning=false;
   // At lunch or after close, value today's trades without treating a session-end
   // quote as a live alert. Check once per break unless quotes are missing.
@@ -121,7 +133,7 @@ export async function createMonitor({storage,notify,bound,stocks,marketDate=()=>
     const enabled=await bound(),stamp=now();
     const rows=list.map(p=>{
       const q=evaluate(p,observed.get(p.id),stamp);
-      return {...p,...levels(p.cost),review:reviewDate(p.bought),quote:q,technical:technical(p,q,stamp),reference:reference(observed.get(p.id),breakEnd(stamp),stamp)};
+      return {...p,...levels(p.cost),review:reviewDate(p.bought),quote:q,technical:technical(p,q,stamp),reference:q?null:reference(observed.get(p.id),breakEnd(stamp),stamp)??displayPrice(p,stamp)};
     });
     return {asOf:stamp.slice(0,19),active:inSession(stamp),bound:enabled,lastCheck,warning,revision,technicalEnabled:!!getBars,
       ...valuePortfolio(rows,book,stocks(),marketDate(),stamp.slice(0,10))};
@@ -150,6 +162,7 @@ export async function createMonitor({storage,notify,bound,stocks,marketDate=()=>
     for(const p of list){
       const q=evaluate(p,results.get(p.id),stamp);
       if(!q){invalid++;continue}
+      lastPrices.set(p.id,{price:q.price,time:q.time});
       const mark=p[q.side];
       if(!q.side)continue;
       if(!due(mark,stamp))continue;
@@ -260,12 +273,12 @@ export async function createMonitor({storage,notify,bound,stocks,marketDate=()=>
           else next.push(row);
         }
         await save(next,entries,calculated,true);
-        if(!a?.qty){observed.delete(input.id);referenceKey=''}
+        if(!a?.qty){clearPrice(input.id);referenceKey=''}
       }else if(book.accounts.has(input.id)){
         return {problem:'请通过交易明细更正记录或登记卖出'};
       }else if(input.op==='remove'){
         if(!existing)return {problem:'该持仓已移除'};
-        await save(list.filter(p=>p!==existing),trades,book,true);observed.delete(input.id);
+        await save(list.filter(p=>p!==existing),trades,book,true);clearPrice(input.id);
       }else if(input.op==='add'||input.op==='edit'){
         let p;try{p=position(input,now().slice(0,10))}catch(e){return {problem:e.message}}
         const s=stocks().find(s=>s.id===p.id);
@@ -274,7 +287,7 @@ export async function createMonitor({storage,notify,bound,stocks,marketDate=()=>
         if(input.op==='edit'&&!existing)return {problem:'找不到这笔持仓'};
         if(!existing&&list.length>=30)return {problem:'最多可监控 30 只股票'};
         if(existing?.cost===p.cost&&existing.bought===p.bought)return status();
-        await save([...list.filter(x=>x!==existing),{...p,name:s.name}],trades,book,true);observed.delete(p.id);
+        await save([...list.filter(x=>x!==existing),{...p,name:s.name}],trades,book,true);clearPrice(p.id);
       }else return {problem:'不支持的操作'};
       warning='';return status();
     });

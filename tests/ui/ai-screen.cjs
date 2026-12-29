@@ -9,8 +9,8 @@ const base='http://127.0.0.1:'+(process.env.PORT||5188);
     page.setDefaultTimeout(15000);
     for(const path of ['research','unlocks'])await page.route('**/api/'+path,r=>r.fulfill({status:503,json:{problem:'测试替代外部请求'}}));
     const visit=async(group,key)=>{
-      await page.click('#mainNav [data-group="'+group+'"] summary');
-      await page.click('#mainNav a[href="#'+key+'"]');
+      await page.click('#mainNav a[href="#picks"]');
+      await page.click('#sectionNav a[href="#'+key+'"]');
     };
     await page.goto(base+'/#lab');
     await visit('select','ai');
@@ -51,7 +51,7 @@ const base='http://127.0.0.1:'+(process.env.PORT||5188);
       await page.locator('#studyEvidence a[href="#stage"]').waitFor();
       await page.goBack();await page.locator('.ai-list').waitFor();
     }
-    await visit('research','unlocks');await page.waitForURL('**/#unlocks');
+    await page.click('#mainNav a[href="#watch"]');await page.waitForURL('**/#watch');
     await page.route('**/api/ai-screen',r=>r.fulfill({status:503,json:{problem:'需要补齐历史'}}),{times:1});
     await visit('select','ai');await page.locator('#aiFill').waitFor();
     await page.click('#aiRetry');await page.locator('.ai-list').waitFor();

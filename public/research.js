@@ -1,5 +1,4 @@
-let labTab='research', studyId=lookup.sz300476?'sz300476':db.picks[0] || db.stocks[0]?.id, radarState, labSequence=0;
-let criteria=load('criteria',{growth:30, pe:20, amount:2, revenue:0, cash:true});
+let labTab='research', studyId, radarState, labSequence=0;
 const numberText=(n,suffix='')=>Number.isFinite(n)?fix(n)+suffix:'—';
 const yoy=n=>Number.isFinite(n)?pct(n):'—';
 const money=n=>Number.isFinite(n)?fix(n/1e8):'—';
@@ -39,23 +38,26 @@ function bindSymbol(action){
     action((exact||list[0]).id);input.value='';
   };
 }
-let unlockData,unlockPending,unlockExpiry=0;
+let unlockKey="",unlockData,unlockPending,unlockExpiry=0;
 function loadUnlocks(){
   if(unlockPending)return unlockPending;
   const today=cnClock().slice(0,10);
   if(unlockData?.start===today&&Date.now()<unlockExpiry)return Promise.resolve();
   unlockData=null;
+  const key=unlockKey;
   unlockPending=api('unlocks',{}).then(data=>{
+    if(key!==unlockKey)return;
     unlockData=data;unlockExpiry=Date.now()+(data.stale?60000:300000);
   }).catch(()=>{
+    if(key!==unlockKey)return;
     unlockData={start:today,failed:true};unlockExpiry=Date.now()+60000;
-  }).finally(()=>{unlockPending=null});
+  }).finally(()=>{if(key===unlockKey)unlockPending=null});
   return unlockPending;
 }
 function unlockNote(){
   const d=unlockData;
   if(!d)return '正在核对限售股解禁安排…';
-  if(d.failed)return '解禁数据暂不可用，请稍后重试。';
+  if(d.failed||!d.updated||!d.end)return '解禁数据暂不可用，请稍后重试。';
   return `${d.stale?'更新失败，显示缓存 · ':''}${esc(d.start)} 至 ${esc(d.end)} · ${esc(d.source)} ${esc(d.updated.slice(11,16))} · 占比按解禁前流通市值计算`;
 }
 function unlockPercent(e){
@@ -72,36 +74,14 @@ function unlockSource(e){
 function unlockSummary(ids){
   const rows=unlockData?.events?.filter(e=>ids.includes(e.id));
   const text=rows?.map(e=>`<div class="unlockLine"><b>${labelStock(e.id)}</b><time>${esc(e.day)}</time><span>${unlockShares(e)} · ${unlockPercent(e)}</span><span>${esc(e.type)}</span>${unlockSource(e)}</div>`).join('');
-  const none=rows&&!rows.length&&!unlockData.stale?'本期未查到匹配的解禁安排。':'';
+  const none=rows&&!rows.length&&unlockData.updated&&!unlockData.stale?'本期未查到匹配的解禁安排。':'';
   return `${text||''}<p class="lab-note">${none}${unlockNote()}${rows?.length?'。解禁不代表股东会卖出。':''}</p>`;
-}
-async function unlockCalendar(seq){
-  const area=$('#labBody');
-  area.innerHTML='<p class="lab-note">正在核对 A 股解禁日历…</p>';
-  await loadUnlocks();
-  if(!area.isConnected||seq!==labSequence)return;
-  if(!unlockData?.events){area.innerHTML=`<p class="lab-note">${unlockNote()}</p>`;return}
-  area.innerHTML=`<div class="lab-row"><h2>未来 30 日解禁 <small id="unlockCount"></small></h2>
-    <div class="lab-form"><input type="search" id="unlockQuery" aria-label="查找解禁股票" placeholder="股票名称或代码"><label><input type="checkbox" id="unlockWatch"> 仅自选</label></div></div>
-    <div class="lab-note">${unlockNote()}。仅展示看板 A 股范围，日期和数量以公司公告为准。解禁不代表股东会卖出。</div>
-    <div id="unlockList"></div>`;
-  function paint(){
-    const q=$('#unlockQuery').value.trim().toLowerCase();
-    const rows=unlockData.events.filter(e=>(!$('#unlockWatch').checked||saved.has(e.id))&&
-      (e.id.includes(q)||lookup[e.id].name.toLowerCase().includes(q)));
-    $('#unlockCount').textContent=new Set(rows.map(e=>e.id)).size+' 只 · '+rows.length+' 批';
-    $('#unlockList').innerHTML=rows.length?`<div class="scroll"><table><thead><tr><th>解禁日期</th><th>股票</th><th>解禁数量</th><th>占比</th><th>限售股类型</th><th>来源</th></tr></thead><tbody>
-      ${rows.map(e=>`<tr><td>${esc(e.day)}</td><td>${learnButton(e.id)}</td><td>${unlockShares(e)}</td><td>${unlockPercent(e)}</td><td>${esc(e.type)}</td><td>${unlockSource(e)}</td></tr>`).join('')}</tbody></table></div>`:'<p class="lab-note">当前范围没有匹配的解禁安排。</p>';
-  }
-  $('#unlockQuery').oninput=paint;$('#unlockWatch').onchange=paint;paint();
 }
 function lab(){
   const seq=++labSequence;
-  $('#content').innerHTML=top(pages[labTab==='research'?'lab':labTab][0],'')+'<section class="surface list lab"><div id="labBody"></div></section>';
+  $('#content').innerHTML=top(pages[labTab==='research'?'lab':labTab],'')+'<section class="surface list lab"><div id="labBody"></div></section>';
   if(!online){$('#labBody').innerHTML='<p class="lab-note">双击「启动看板.cmd」使用联网投研、盯盘和筛选。</p>';return}
-  if(labTab==='unlocks')return unlockCalendar(seq);
   if(labTab==='ai')return aiResearch(seq);
-  if(labTab==='screen')return screening();
   if(labTab==='radar'){
     $('#labBody').innerHTML=`<div class="lab-row">${stockForm('加入盯盘')}<form class="lab-form" id="thresholdForm"><label>涨跌幅 ± <input aria-label="提醒涨跌幅" type="number" min="0.1" max="30" step="0.1" required> %</label><button class="link">保存</button></form></div><div id="radarRows" aria-live="polite">正在读取监控状态…</div>`;
     bindSymbol(id=>changeRadar({op:'add',id}));
@@ -109,13 +89,14 @@ function lab(){
     if(radarState)paintRadar();
     void pollRadar();return;
   }
-  const id=studyId;
+  const id=studyId||[...saved][0]||db.picks[0];
+  if(!id){
+    $('#labBody').innerHTML=`<div class="lab-row">${stockForm('查询')}</div><p class="lab-note">输入股票名称或代码，查看财报、估值、公告和交叉验证。</p>`;
+    bindSymbol(study);return;
+  }
   $('#labBody').innerHTML=`<div class="lab-row">${stockForm('查询')}<div class="lab-shortcuts">${[...new Set([...saved,...(radarState?.rows||[]).map(r=>r.id),...db.picks])].filter(k=>lookup[k]&&k!==id).slice(0,4).map(k=>`<button class="link" data-action="study" data-id="${k}">${name(k)}</button>`).join('')}</div></div>${liveTag(id)}<div id="studyEvidence">${evidenceSlot(id)}</div><div id="studyResult" aria-live="polite" class="lab-note">正在读取 ${labelStock(id)} 的财报、行情与公告…</div>`;
   bindSymbol(study);
   void attachEvidence($('#studyEvidence'));
-  void loadUnlocks().then(()=>{
-    if(seq===labSequence&&$('#studyUnlocks'))$('#studyUnlocks').innerHTML=unlockSummary([id]);
-  });
   api('research',{id}).then(result=>{
     if(seq!==labSequence||!$('#studyResult'))return;
     $('#studyResult').className='';$('#studyResult').innerHTML=studyReport(result);
@@ -124,59 +105,16 @@ function lab(){
 function metricList(pairs){return `<div class="stats">${pairs.map(([k,v])=>`<div><span>${k}</span><b>${v}</b></div>`).join('')}</div>`}
 function studyReport(r){
   const {stock:s,trend:t,valuation:v,financials,notices}=r;
-  const f=financials[0], sim=t?.simulation;
+  const f=financials[0];
   const metrics=metricList([[s.traded===false?'无成交参考价（元）':'收盘价（元）',fix(s.close)],['滚动市盈率',numberText(v?.pe,' 倍')],['近 20 日涨跌幅',yoy(t?.change20)],['近 60 日涨跌幅',yoy(t?.change60)]]);
   const statements=financials.slice(0,5).map(row=>`<tr><td>${esc(row.period)}</td><td>${money(row.revenue)}</td><td>${yoy(row.revenueGrowth)}</td><td>${money(row.profit)}</td><td>${yoy(row.growth)}</td><td>${numberText(row.gross,'%')}</td><td>${numberText(row.cashPerShare)}</td></tr>`).join('');
   const news=notices?.slice(0,5).map(n=>`<div class="bulletin"><time>${esc(n.date)}</time>${n.url?`<a href="${esc(n.url)}" target="_blank" rel="noopener noreferrer">${esc(n.title)}</a>`:esc(n.title)}</div>`).join('');
   return `<div class="lab-row"><div class="line"><h2>${name(s.id)}</h2>${fullCode(s.id)}${star(s.id)}</div><div class="lab-shortcuts"><button class="link" data-action="stock" data-id="${s.id}">查看日线</button>${monitorButton(s.id)}</div></div>
     ${metrics}<div class="insight-text">${r.insights.map(esc).join(' ')||'部分数据暂缺，请稍后重试。'}</div>
-    <h3>限售股解禁 <small>含今日的 30 个自然日</small></h3><div id="studyUnlocks">${unlockSummary([s.id])}</div>
     <h3>财报对比 <small>年初至报告期末累计 · 金额单位亿元</small></h3>
     ${f?`<div class="scroll"><table><thead><tr><th>报告期</th><th>营收</th><th>营收同比</th><th>归母净利</th><th>净利同比</th><th>毛利率</th><th>每股经营现金流（元）</th></tr></thead><tbody>${statements}</tbody></table></div>`:'<p class="lab-note">财务数据暂缺</p>'}
-    <div class="study-grid"><section><h3>近期公告 <small>${esc(notices?.[0]?.source||'')}</small></h3>${news||`<p class="lab-note">${notices?'暂无公告':'公告源暂不可用'}</p>`}</section>
-    <section><h3>单股策略回测</h3>${sim?`<p>${sim.start} 至 ${sim.end}</p>${sim.count?`<p>模拟 ${sim.count} 次，盈利 ${sim.wins} 次，累计净收益 <strong class="${color(sim.net)}">${pct(sim.net)}</strong>，已平仓净值最大回撤 ${pct(sim.drawdown)}。</p>`:'<p>区间内无模拟成交。</p>'}<p>单股技术信号，止盈 ${sim.hits} 次，止损 ${sim.stops} 次。持有上限 20 日，排除重叠交易，往返成本 0.15%。</p>`:'<p>日线不足，暂无法回测。</p>'}</section></div>
-    <p class="lab-note">收盘价与估值使用知势统一快照，财报来自东方财富。公告优先使用东方财富，缺失时尝试已授权的同花顺。</p>`;
-}
-function screening(){
-  const fields=[['growth','归母净利同比 >（%）'],['pe','滚动市盈率 <（倍）'],['revenue','营收同比 ≥（%）'],['amount','成交额 ≥（亿元）']];
-  $('#labBody').innerHTML=`<form id="filters" class="lab-form">${fields.map(([key,title])=>`<label>${title}<input name="${key}" type="number" step="any" value="${esc(criteria[key])}" ${key==='pe'?'min="0.01"':key==='amount'?'min="0"':''} required></label>`).join('')}
-    <label><input type="checkbox" name="cash" ${criteria.cash?'checked':''}> 经营现金流为正</label><button class="primary">开始筛选</button></form>
-    <p class="lab-note">按成交额排序，排除 ST、退市整理、N/C、无成交、亏损及市盈率非正的股票。</p><div id="matchList" aria-live="polite"></div>`;
-  const form=$('#filters');
-  let requestId=0;
-  form.onsubmit=async e=>{
-    e.preventDefault();const target=$('#matchList');
-    const request=++requestId;
-    const input=Object.fromEntries(fields.map(([key])=>[key,Number(form.elements[key].value)]));
-    input.cash=form.elements.cash.checked;
-    form.querySelector('button').disabled=true;
-    target.innerHTML='<p class="lab-note">正在核对行情与财报…</p>';
-    try{
-      const data=await api('screen',input);
-      if(!target.isConnected||request!==requestId)return;
-      criteria=input;store('criteria',criteria);
-      const {matches}=data;
-      let limit=30,hide=false;
-      function paint(){
-        const ready=unlockData?.events&&!unlockData.stale;
-        const byId=new Map();
-        for(const event of unlockData?.events||[])if(!byId.has(event.id))byId.set(event.id,event);
-        const filtered=ready&&hide?matches.filter(s=>!byId.has(s.id)):matches;
-        target.innerHTML=`<div class="lab-row"><h2>符合条件 ${matches.length} 只</h2><span class="muted">${data.period} 财报 · 匹配 ${data.covered} / ${data.total} 只 · 东方财富</span></div>
-          <div class="lab-note">${ready?`<label><input type="checkbox" id="skipUnlocks" ${hide?'checked':''}> 隐藏 30 日内有解禁安排的 ${matches.filter(s=>byId.has(s.id)).length} 只 · 显示 ${filtered.length} 只</label>　`:''}${unlockNote()}</div>
-          <div class="scroll"><table><thead><tr><th>股票</th><th>收盘价</th><th>市盈率</th><th>净利同比</th><th>营收同比</th><th>成交额（亿）</th><th>最近解禁 / 占比</th><th>监控</th></tr></thead><tbody>
-          ${filtered.slice(0,limit).map(s=>`<tr><td>${learnButton(s.id)}${liveTag(s.id)}</td><td>${fix(s.close)}</td><td>${fix(s.pe)}</td><td>${yoy(s.growth)}</td><td>${yoy(s.revenueGrowth)}</td><td>${fix(s.amount/10000)}</td><td>${byId.has(s.id)?unlockBrief(byId.get(s.id)):ready?'—':'待核实'}</td><td>${monitorButton(s.id)}</td></tr>`).join('')}</tbody></table></div>
-          ${limit<filtered.length?'<button class="link lab-note" id="moreResults">显示更多</button>':''}`;
-        if($('#skipUnlocks'))$('#skipUnlocks').onchange=e=>{hide=e.target.checked;limit=30;paint()};
-        if($('#moreResults'))$('#moreResults').onclick=()=>{limit+=30;paint()};
-      }
-      const loading=loadUnlocks();
-      paint();
-      await loading;
-      if(target.isConnected&&request===requestId)paint();
-    }catch(error){target.textContent=error.message}finally{form.querySelector('button').disabled=false}
-  };
-  form.requestSubmit();
+    <div><section><h3>近期公告 <small>${esc(notices?.[0]?.source||'')}</small></h3>${news||`<p class="lab-note">${notices?'暂无公告':'公告源暂不可用'}</p>`}</section>
+    <p class="lab-note">收盘价与估值使用知势统一快照，财报来自东方财富。公告来自东方财富。</p>`;
 }
 function paintRadar(){
   if(!$('#radarRows')||!radarState)return;
@@ -206,7 +144,7 @@ async function changeRadar(input){
     const unread=event&&load('lastAlert','')!==event.id+event.key;
     const displaying=view==='lab'&&labTab==='radar'&&!document.hidden;
     if(unread&&displaying)store('lastAlert',event.id+event.key);
-    all('#mainNav a[href="#radar"],#mainNav [data-group="research"] summary').forEach(el=>el.classList.toggle('unread',!!unread&&!displaying));
+    all('#mainNav a[href="#watch"],#sectionNav a[href="#radar"]').forEach(el=>el.classList.toggle('unread',!!unread&&!displaying));
   }catch(error){
     if(input.op!=='status')notice(error.message);
     if($('#radarRows'))$('#radarRows').textContent=error.message;

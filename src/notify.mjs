@@ -5,10 +5,14 @@ export function validConfig({hook,secret}){
 }
 export function buildText(d){
   const target=following(d.date).toISOString().slice(0,10);
-  const lines=[`知势｜A 股操作参考 · 下一交易日（预计 ${target}）`,`${d.date} 收盘数据 · ${d.stocks.length} 只股票初筛`];
-  if(d.strategy) lines.push(d.strategy.problem || `${d.strategy.label} · 新仓组合上限 ${d.strategy.cap}% · 市场上涨占比 ${d.strategy.breadth.toFixed(1)}%`);
-  const policy=d.strategy?.policy;
-  if(policy)lines.push('政策择时 · '+policy.summary);
+  const lines=[`知势｜${target} 选股 · ${d.date} 收盘`];
+  if(d.strategy?.problem||d.plan?.incomplete)return lines.concat('收盘数据待核验，暂不提供候选。').join('\n');
+  if(!d.picks.length){
+    lines.push(d.strategy?.cap?'暂无合适股票。':'暂停开仓。');
+    if(d.strategy?.reasons?.length)lines.push(d.strategy.reasons.join('，')+'。');
+    return lines.join('\n');
+  }
+  lines.push(`${d.strategy.label} · 新仓合计上限 ${d.strategy.cap}%`);
   for(const [i,id] of d.picks.entries()){
     const s=d.stocks.find(x=>x.id===id),a=d.analysis[id];
     lines.push(`\n${i+1}. ${s.name.replace(/[<>\r\n]/g,'')}（${id.slice(2)}）`,
@@ -16,8 +20,7 @@ export function buildText(d){
       `单股上限 ${a.weight}% · 按限价测算，初始止损 ${a.lower.toFixed(2)} 元，跟踪启动价 ${a.upper.toFixed(2)} 元`,
       `近 5 日 ${a.gain>=0?'+':''}${a.gain.toFixed(2)}% · 14 日平均波幅占比 ${a.atrPct.toFixed(2)}%`);
   }
-  lines.push(d.picks.length?'\n模拟规则：仅在下一交易日回落至参考价或更低时考虑，未触及则跳过，不追价。':'\n本期没有符合条件的股票，暂时观望。',
-    '精选按低波动优先。初始止损取信号日 2 倍 ATR、最宽 5%。触及 +10% 后，次日起按此前持有高点回撤 4% 跟踪。T+1 起可卖，第 20 日收盘退出。跳空可能扩大损失。');
+  lines.push('\n仅下一交易日有效，未到参考价不追高。按成交价重算，初始止损 2 倍 ATR、最宽 5%。达到 +10% 后次日起跟踪回撤 4%，最长 20 个交易日。跳空可能扩大损失。');
   return lines.join('\n');
 }
 export function payload(text,secret,now=Date.now()){

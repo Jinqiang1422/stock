@@ -21,24 +21,12 @@ const base='http://127.0.0.1:'+(process.env.PORT||5188);
       }else await route.continue();
     });
     await page.goto(base);
-    await page.click('#mainNav [data-group="select"] summary');
-    await page.click('#mainNav a[href="#stage"]');
+    await page.click('#mainNav a[href="#picks"]');
+    await page.click('#sectionNav a[href="#stage"]');
     await page.waitForSelector('#stageTable table');
     assert.equal(await page.locator('[data-stage]').count(),8);
     const dashboard=page.locator('.stage-intro a').first();
-    if(await dashboard.count()){
-      const panel=await browser.newPage();
-      panel.on('pageerror',e=>errors.push(e.message));
-      const start=await dashboard.getAttribute('href');
-      // A redundant tab parameter schedules a second navigation after the first click.
-      assert.equal(new URL(start).searchParams.has('tab'),false);
-      await panel.goto(start,{waitUntil:'domcontentloaded'});
-      await panel.waitForSelector('#clock b');
-      await panel.waitForSelector('#tab-market.active');
-      await panel.click('#tabs [data-tab="focus"]');
-      await panel.waitForSelector('#tab-focus.active');
-      await panel.close();
-    }
+    assert.equal(await dashboard.count(),0);
     for(const tab of ['sell','sector','radar','moves','dragon','first','personal','buy']){
       await page.click('[data-stage="'+tab+'"]');
       await page.waitForSelector('[data-stage="'+tab+'"][aria-pressed=true]');

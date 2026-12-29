@@ -6,9 +6,7 @@ import {maxStrategyPositions,riskGate} from './risk.mjs';
 import {readReplay} from './history.mjs';
 
 export const schedule=[
-  ['09:20','集合竞价监控','auction'],['09:25','开盘价与竞价成交量','opening'],
   ['09:30','启动持仓价格监控','start'],['09:45','第一次评估买入信号','entry'],
-  ['10:00','早盘趋势判断','trend'],['11:25','上午行情总结','summary'],
   ['13:10','第二次评估买入信号','entry'],['14:30','尾盘选股分析','screen'],
   ['14:50','第三次评估买入信号','entry'],['14:55','收盘前风险检查','risk'],
   ['15:10','收盘复盘及次日选股','close']
@@ -30,15 +28,14 @@ function valid(q,stamp,slot,kind,id){
   if(!q||!positive(q.previous)||typeof q.time!=='string'||!q.time.startsWith(slot.slice(0,16)))return false;
   const age=seconds(stamp)-seconds(q.time);
   if(!(age>=-5&&age<=90))return false;
-  if(kind==='auction')return positive(q.bid)||positive(q.ask);
   if(!positive(q.price)||(id!==benchmark&&!positive(q.lots)))return false;
   if(kind==='screen'&&!(positive(q.high)&&positive(q.low)&&q.high>=q.price&&q.low<=q.price))return false;
-  if(['opening','trend','summary','screen'].includes(kind))return positive(q.open);
+  if(kind==='screen')return positive(q.open);
   return true;
 }
 
 // A node inspects one time-stamped sample; it never creates an order or changes the book.
-export async function inspectNode(node,stamp,{market,positions,watchIds,getQuotes=quotes,getBars=fiveMinuteBars,
+export async function inspectNode(node,stamp,{market,positions,getQuotes=quotes,getBars=fiveMinuteBars,
   sectors=sectorMap,close,now=clock}){
   const day=stamp.slice(0,10),slot=day+'T'+node.time+':00',kind=node.kind;
   if(kind==='close'){
@@ -50,7 +47,7 @@ export async function inspectNode(node,stamp,{market,positions,watchIds,getQuote
     return result(`上涨 ${advance} / ${d.stocks.length} · ${next} 精选 ${d.picks.length} 只 · 新仓上限 ${d.strategy.cap}%`,
       d.picks.map(id=>`${d.stocks.find(s=>s.id===id)?.name||id} ${id.slice(2)} · 参考限价 ${d.analysis[id].buy.toFixed(2)} 元`));
   }
-  const d=market(),held=positions(),book=held||[],watch=watchIds();
+  const d=market(),held=positions(),book=held||[];
   const ready=d.date<day&&following(d.date).toISOString().slice(0,10)===day&&d.plan?.version===3&&!d.strategy?.problem&&!d.plan.incomplete;
   const picks=ready?d.picks:[],pool=d.plan?.pool||[];
   const checking=['start','risk'].includes(kind),buy=kind==='entry';
@@ -60,29 +57,19 @@ export async function inspectNode(node,stamp,{market,positions,watchIds,getQuote
   if(buy&&d.strategy.policy?.missing?.length)return skip('政策数据不完整，暂停评估');
   if(buy&&(!picks.length||!d.strategy.cap))return skip(d.strategy.cap?'上一交易日无精选':'大盘暂停新增仓位');
   const names=new Map(d.stocks.map(s=>[s.id,s.name]));
-  const tracked=[...new Set([...book.map(p=>p.id),...watch,...picks])];
-  const overview=kind==='trend'||kind==='summary';
-  const ids=checking?book.map(p=>p.id):buy?picks:kind==='screen'?pool.map(s=>s.id):tracked;
-  if(!ids.length&&!overview)return skip(kind==='screen'?'前日初筛池为空':'暂无持仓、盯盘或有效精选');
-  const requested=overview?[...ids,benchmark]:ids;
+  const requested=checking?book.map(p=>p.id):buy?picks:pool.map(s=>s.id);
+  if(!requested.length)return skip('前日初筛池为空');
   const raw=await getQuotes(requested,true),at=now();
   const sampled=requested.filter(id=>valid(raw.get(id),at,slot,kind,id));
   const missing=requested.length-sampled.length;
   if(!sampled.length)return wait('暂无本节点有效报价');
-  const details=[],b=raw.get(benchmark),index=sampled.includes(benchmark);
-  const rows=sampled.filter(id=>id!==benchmark).map(id=>{
+  const details=[];
+  const rows=sampled.map(id=>{
     const q=raw.get(id);
     return {id,q,label:`${names.get(id)||q.name} ${id.slice(2)}`,change:pct(q.price,q.previous)};
   });
   let incomplete=missing>0,summary='';
-  if(kind==='auction'||kind==='opening'){
-    summary=kind==='auction'?`竞价盘口 ${rows.length} 只 · 非成交价`:`开盘 ${rows.length} 只 · 高开 ${rows.filter(r=>r.q.open>r.q.previous).length} 只`;
-    for(const {q,label} of rows){
-      const level=v=>positive(v)?v.toFixed(2):'—';
-      details.push(`${label} · ${kind==='auction'?`买一 ${level(q.bid)} / 卖一 ${level(q.ask)}`:
-        `开盘 ${level(q.open)} 元（${print(pct(q.open,q.previous))}）· 竞价成交 ${q.lots} 手`} · ${q.time.slice(11)}`);
-    }
-  }else if(checking){
+  if(checking){
     let risks=0;
     for(const {id,q,label} of rows){
       const p=book.find(p=>p.id===id),ev=evaluate(p,q,at);
@@ -94,13 +81,7 @@ export async function inspectNode(node,stamp,{market,positions,watchIds,getQuote
       if(ev.boughtToday)flags.push('今日买入部分受 T+1 限制');
       details.push(`${label} · ${q.price.toFixed(2)} 元 · 相对成本 ${print(ev.pct)} · ${flags.join('，')||'未触及阈值'}`);
     }
-    summary=`已核对 ${details.length} / ${book.length} 只持仓 · ${risks} 只需复核`;
-  }else if(overview){
-    const up=rows.filter(s=>s.change>0).length,above=rows.filter(s=>s.q.price>s.q.open).length;
-    const trend=index?(b.price>b.open&&b.price>b.previous?'偏强':b.price<b.open&&b.price<b.previous?'偏弱':'震荡'):'待核验';
-    summary=`沪深 300 ${index?print(pct(b.price,b.previous))+' · '+trend:'暂无报价'} · 跟踪池 ${rows.length} 只，上涨 ${up} 只，高于开盘 ${above} 只`;
-    if(index)details.push(`沪深 300 · 自开盘 ${print(pct(b.price,b.open))}`);
-    for(const {label,q,change} of rows.sort((a,b)=>b.change-a.change))details.push(`${label} · 较昨 ${print(change)} · 自开盘 ${print(pct(q.price,q.open))}`);
+    summary=`已核对${details.length} / ${book.length} 只持仓 · ${risks} 只需复核`;
   }else if(kind==='screen'){
     const poolById=new Map(pool.map(s=>[s.id,s]));
     const strong=rows.filter(({id,q,change})=>{
