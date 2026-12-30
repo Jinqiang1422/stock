@@ -81,6 +81,22 @@ async function exclusive(run){
   try{return await run()}finally{lock.close()}
 }
 
+// Keep yesterday's published identity across today's retries and same-day revisions.
+function swingIdentity({date,revision,decisionId,swingDigest}){
+  return {date,revision,decisionId,swingDigest};
+}
+async function priorSwing(manifest,date){
+  if(!manifest)return null;
+  if(manifest.date<date)return swingIdentity(manifest);
+  if(manifest.date!==date)return null;
+  if('priorSwing' in manifest)return manifest.priorSwing;
+  const legacy=await readJson(previous).catch(()=>null);
+  return legacy?.date<date?swingIdentity(legacy):null;
+}
+export async function publishedSwing(date){
+  return priorSwing(await readJson(active).catch(()=>null),date);
+}
+
 export async function commitView(data,html,expected){
   const {date,updated,indices,stocks,history,unified,plan,revision,decisionId,viewId}=data;
   const market={date,updated,indices,stocks,history,unified,plan,revision,decisionId};
@@ -96,15 +112,18 @@ export async function commitView(data,html,expected){
       await atomicWrite(file(next.marketFile),contents);
     }
     if((old?.viewId??null)!==expected||old?.date>date)throw Error('收盘数据已更新，放弃过期任务');
+    next.priorSwing=await priorSwing(old,date);
+    next.swingDigest=data.tracking?.archive?digest(data.tracking.archive):null;
     if(old?.marketFile!==next.marketFile||recovered){
       await mkdir(file(folder),{recursive:true});
       await atomicWrite(file(next.marketFile),contents);
       if(old&&!recovered)await saveJson(previous,old);
     }
-    if(recovered||old?.viewId!==viewId)await saveJson(active,next);
+    if(recovered||old?.viewId!==viewId||old?.swingDigest!==next.swingDigest)await saveJson(active,next);
     // The pointer is authoritative. Legacy files and the offline page are repairable exports.
+    const swing=data.tracking?.archive??{date,revision,decisionId,gap:true,rows:[],pending:[]};
     const exports=[
-      ['market.json',contents],['pulse-'+date+'.json',data.archive],['swing-'+date+'.json',data.tracking?.archive]
+      ['market.json',contents],['pulse-'+date+'.json',data.archive],['swing-'+date+'.json',swing]
     ];
     const repair=async(name,value)=>{
       const contents=typeof value==='string'?value:JSON.stringify(value);

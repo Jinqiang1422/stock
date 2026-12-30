@@ -11,14 +11,19 @@ export async function readReplay(key) {
 }
 const loading=new Map();
 export function cached(key,load){
-  if(!loading.has(key))loading.set(key,readOrSave(key,load).finally(()=>loading.delete(key)));
+  if(!loading.has(key)){
+    const result=readOrSave(key,load).finally(()=>{if(loading.get(key)===result)loading.delete(key)});
+    loading.set(key,result);
+  }
   return loading.get(key);
 }
 async function readOrSave(key, load) {
-  const file = `${root}/${key}.gz`;
   try { return await readReplay(key); }
   catch (error) { if (error.code !== 'ENOENT') throw error; }
-  const result = await load();
+  return saveReplay(key,await load());
+}
+async function saveReplay(key,result){
+  const file = root+'/'+key+'.gz';
   await mkdir(root, {recursive:true});
   await atomicWrite(file,gzipSync(JSON.stringify(result),{level:2}));
   return result;
@@ -52,6 +57,14 @@ export async function download(items, fetchItem, concurrency=3) {
   if (failures.length) throw Error(`缺失 ${failures.length} 项数据：${failures.slice(0,6).join('，')}`);
 }
 
+// A forced close replaces the replay only after quote and plan verification.
+export function saveValuations(date,rows){
+  const key='values-'+date;
+  const prior=loading.get(key);
+  const write=Promise.resolve(prior).catch(()=>{}).then(()=>saveReplay(key,rows));
+  loading.set(key,write);
+  return write.finally(()=>{if(loading.get(key)===write)loading.delete(key)});
+}
 export function valuations(date,persist=true) {
   const load=async () => {
     const columns = 'SECURITY_CODE,SECURITY_NAME_ABBR,TRADE_DATE,BOARD_NAME,FREE_SHARES_A,PE_TTM,CLOSE_PRICE,CHANGE_RATE,PB_MRQ,TRADE_MARKET';

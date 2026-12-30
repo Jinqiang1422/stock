@@ -4,6 +4,27 @@ import {gzip} from 'node:zlib';
 import {promisify} from 'node:util';
 
 const compress=promisify(gzip);
+
+// Background checks may reuse a recent run. Manual reloads must reach the
+// source, even when a background check is already reading the previous view.
+export function refreshQueue(load){
+  let pending,forced,last=-Infinity;
+  function check(force=false){
+    if(forced)return forced;
+    if(!force&&pending)return pending;
+    if(!force&&performance.now()-last<30000)return Promise.resolve();
+    const start=pending?.catch(()=>{})??Promise.resolve();
+    const job=start.then(()=>load(force)).then(()=>{last=performance.now()}).finally(()=>{
+      if(job===pending)pending=null;
+      if(job===forced)forced=null;
+    });
+    pending=job;
+    if(force)forced=job;
+    return job;
+  }
+  check.busy=()=>!!pending;
+  return check;
+}
 // Atomic replacements can have the same size and timestamp. Include file identity too.
 export async function revision(files,optional=false){
   return JSON.stringify(await Promise.all(files.map(async file=>{

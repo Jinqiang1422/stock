@@ -96,3 +96,38 @@ test('收盘数据缺失不替代为上日；完整后给出下个交易日复�
   const r=await inspect('15:10',{close:async()=>({...market(),date})});
   assert.match(r.summary,/2026-12-18 精选 1 只/);assert.match(r.lines[0],/9.99 元/);
 });
+
+test('持仓缺少账户总资产时只报告技术信号，三只候选共用最后一个名额',async()=>{
+  const stocks=[stock,...[1,2,3,4].map(i=>({...stock,id:'sh60000'+i,sector:'行业'+i}))];
+  const d={...market(),unified:1,stocks,strategy:{cap:15},picks:stocks.slice(0,3).map(s=>s.id),
+    analysis:Object.fromEntries(stocks.map(s=>[s.id,{eligible:true,buy:9.99,sector:s.sector}]))};
+  const held=stocks.slice(3).map(s=>({...pos,id:s.id,qty:7500}));
+  const r=await inspect('09:45',{market:()=>d,positions:()=>held,getBars:async()=>candles('09:45')});
+  assert.match(r.summary,/技术条件满足 3 只.*最多新增 1 只.*15%.*仓位额度待核验/);
+  assert.doesNotMatch([r.summary,...r.lines].join(' '),/买入条件满足|满足限价、风控/);
+  assert.equal(r.lines.filter(s=>s.includes('仓位额度待核验')).length,3);
+});
+
+test('收盘决策修订立即隐藏旧限价，重启按新版本重建，不重复触发收盘推送',async()=>{
+  let saved,closes=0;
+  let data={...market(),date,decisionId:'first'};
+  const open=()=>createCheckpoints({now:()=>stamp('15:15'),market:()=>data,
+    storage:{load:async()=>structuredClone(saved),save:async v=>{saved=structuredClone(v)}},
+    close:async()=>{closes++;return data}});
+  const first=await open();
+  await first.tick();
+  assert.equal(first.status().rows.at(-1).lines.length,1);
+  data={...data,picks:[],decisionId:'second'};
+  assert.deepEqual(first.status().rows.at(-1).lines,[]);
+  for(const legacy of [false,true]){
+    if(legacy)delete saved.records['15:10'].decisionId;
+    const next=await open();
+    assert.equal(next.status().rows.at(-1).state,'retry');
+    await next.tick();await next.tick();
+    const last=next.status().rows.at(-1);
+    assert.match(last.summary,/精选 0 只/);
+    assert.equal(last.decisionId,'second');
+    assert.deepEqual(last.lines,[]);
+  }
+  assert.equal(closes,1);
+});

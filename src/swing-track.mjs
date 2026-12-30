@@ -1,7 +1,9 @@
 import {entry,rules,swingExit,swingLevels} from './model.mjs';
 import {pathTo} from './market.mjs';
 import {readReplay} from './history.mjs';
-import {readJson} from './storage.mjs';
+import {digest,readJson} from './storage.mjs';
+import {publishedSwing} from './publication.mjs';
+import {following} from './calendar.mjs';
 
 // Track each published signal independently of the user's trades. Rebuild from
 // the previous close so a refresh cannot age positions or duplicate a signal.
@@ -43,11 +45,14 @@ export async function swingTrack(data){
   const calendar=await readReplay('benchmark-'+data.date);
   if(calendar.length<2||calendar.at(-1).date!==data.date)throw Error('缺少交易日历');
   const previous=calendar.at(-2).date;
-  const prior=await readJson(file(previous)).catch(e=>{
-    if(e.code!=='ENOENT')throw e;
-    return {date:previous,rows:[],pending:[],gap:true};
-  });
-  if(prior.date!==previous)throw Error('跟踪日期不连续');
+  if(!/^\d{4}-\d\d-\d\d$/.test(previous)||following(previous).toISOString().slice(0,10)!==data.date)
+    throw Error('跟踪日期不连续');
+  const published=await publishedSwing(data.date);
+  const saved=published?.date===previous?await readJson(file(previous)).catch(()=>null):null;
+  // A compatibility export can lag the committed pointer after a failed or interrupted write.
+  const matches=saved?.date===previous&&saved.decisionId===published.decisionId&&saved.revision===published.revision&&
+    (published.swingDigest===undefined||published.swingDigest===digest(saved));
+  const prior=matches?saved:{date:previous,rows:[],pending:[],gap:true};
   const next=trackClose(data,prior);
   return {archive:{...next,revision:data.revision,decisionId:data.decisionId},rows:next.rows,gap:!!prior.gap};
 }

@@ -92,11 +92,13 @@ export async function refresh(force=false,{persist=true,last}={}){
   const reuse=last?.date===date&&last.unified===1&&!force;
   if(reuse && last.plan?.version===3 && last.plan.risk.originalCap!=null && !last.plan.incomplete && !last.plan.risk.policy.missing.length)return last;
 
-  const {valuations}=await import('./history.mjs');
-  const values=await valuations(date,persist);
+  const {valuations,saveValuations}=await import('./history.mjs');
+  const values=await valuations(date,persist&&!force);
   const stocks=await pool(values,date);
   const {enrich}=await import('./strategy.mjs');
-  return enrich({date,updated:clock().slice(0,19),indices,stocks,history:{},unified:1},persist,values);
+  const snapshot=await enrich({date,updated:clock().slice(0,19),indices,stocks,history:{},unified:1},persist,values);
+  if(force&&persist)await saveValuations(date,values);
+  return snapshot;
 }
 if(process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
   async function update(){

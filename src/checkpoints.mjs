@@ -44,8 +44,9 @@ export async function inspectNode(node,stamp,{market,positions,getQuotes=quotes,
       return wait('收盘数据或政策尚未齐备，5 分钟后复核');
     const advance=d.stocks.filter(s=>s.pct>0).length;
     const next=following(day).toISOString().slice(0,10);
-    return result(`上涨 ${advance} / ${d.stocks.length} · ${next} 精选 ${d.picks.length} 只 · 新仓上限 ${d.strategy.cap}%`,
-      d.picks.map(id=>`${d.stocks.find(s=>s.id===id)?.name||id} ${id.slice(2)} · 参考限价 ${d.analysis[id].buy.toFixed(2)} 元`));
+    return {...result(`上涨 ${advance} / ${d.stocks.length} · ${next} 精选 ${d.picks.length} 只 · 新仓上限 ${d.strategy.cap}%`,
+      d.picks.map(id=>`${d.stocks.find(s=>s.id===id)?.name||id} ${id.slice(2)} · 参考限价 ${d.analysis[id].buy.toFixed(2)} 元`)),
+      decisionId:d.decisionId};
   }
   const d=market(),held=positions(),book=held||[];
   const ready=d.date<day&&following(d.date).toISOString().slice(0,10)===day&&d.plan?.version===3&&!d.strategy?.problem&&!d.plan.incomplete;
@@ -101,7 +102,8 @@ export async function inspectNode(node,stamp,{market,positions,getQuotes=quotes,
     if(book.length)sectorsByCode=d.unified?new Map(d.stocks.map(s=>[s.id.slice(2),s.sector])):
       await sectors(d.date).catch(()=>new Map());
     const heldSectors=book.map(p=>sectorsByCode.get(p.id.slice(2)));
-    let signals=0;
+    const signals=new Set();
+    const slots=Math.max(0,maxStrategyPositions-book.length);
     const evaluated=await Promise.all(rows.map(async({id,label,q})=>{
       const a=d.analysis[id],prev=d.stocks.find(s=>s.id===id);
       const gate=riskGate({marketCap:d.strategy.cap,marketDate:d.date,signalDate:day,positionCount:book.length,
@@ -118,12 +120,19 @@ export async function inspectNode(node,stamp,{market,positions,getQuotes=quotes,
       // At 09:45 a five-bar high includes yesterday's close, above the pullback limit.
       const signal=signalForPosition(indicators(bars,slot,node.time==='09:45'?2:5),q,true);
       if(!signal){incomplete=true;return `${price} · 等待已收完的 5 分钟线与昨收核验`}
-      if(signal.kind==='add')signals++;
-      return `${price} · ${signal.kind==='add'?'买入条件满足，待人工复核':'未满足买入条件'} · ${signal.reason}`;
+      if(signal.kind!=='add')return `${price} · 未满足买入条件 · ${signal.reason}`;
+      signals.add(id);
+      const note=book.length?'技术条件满足，仓位额度待核验':'技术买入条件满足，待核验可用资金';
+      return `${price} · ${note} · ${signal.reason}`;
     }));
     if(JSON.stringify(positions())!==JSON.stringify(held))return wait('持仓发生变化，重新评估');
     details.push(...evaluated);
-    summary=`精选 ${picks.length} 只 · 满足限价、风控和放量突破 ${signals} 只`;
+    // The private ledger has no account equity or cash balance. Slots are a
+    // shared upper bound, never a reservation or an approval for each signal.
+    const sectorsReady=new Set([...signals].map(id=>d.analysis[id].sector));
+    summary=`精选 ${picks.length} 只 · 技术条件满足 ${signals.size} 只 · 按名额和行业最多新增 ${Math.min(slots,sectorsReady.size)} 只`
+      +` · 组合上限 ${d.strategy.cap}%（含已持仓） · 单股上限 ${d.strategy.cap/maxStrategyPositions}%`
+      +(book.length?' · 仓位额度待核验':' · 可用资金待核验');
   }
   if(market().decisionId!==d.decisionId)return wait('收盘数据已更新，重新评估');
   if(missing)details.push(`${missing} 只报价缺失、时间不符或未成交，已跳过。`);
@@ -135,6 +144,11 @@ export async function inspectNode(node,stamp,{market,positions,getQuotes=quotes,
 // observation from a later price. The closing report alone can be caught up.
 export async function createCheckpoints({storage,now=clock,run=inspectNode,...inputs}){
   let saved=await storage.load(),busy='',warning='';
+  function outdated(kind,record,day){
+    if(kind!=='close'||record?.state!=='done'||!inputs.market)return false;
+    const current=inputs.market();
+    return current.date!==day||record.decisionId!==current.decisionId;
+  }
   function status(){
     const stamp=now(),day=stamp.slice(0,10),time=stamp.slice(11,16),active=tradingDay(day);
     const records=saved?.date===day?saved.records:{};
@@ -143,6 +157,7 @@ export async function createCheckpoints({storage,now=clock,run=inspectNode,...in
       const missed=t<time&&kind!=='close';
       if(!active)return {state:'off'};
       if(busy===day+t)return {state:'running'};
+      if(outdated(kind,record,day))return wait('收盘决策已更新，等待复核');
       if(record)return {...record,state:missed&&record.state==='retry'?'missing':record.state};
       return {state:missed?'missed':'pending'};
     });
@@ -155,11 +170,14 @@ export async function createCheckpoints({storage,now=clock,run=inspectNode,...in
     if(!node)return;
     const key=day+node.time,records=saved?.date===day?saved.records:{};
     const old=records[node.time];
-    if(old&&(!['partial','retry'].includes(old.state)||seconds(stamp)<old.nextTry))return;
+    const revised=outdated(node.kind,old,day);
+    if(old&&!revised&&(!['partial','retry'].includes(old.state)||seconds(stamp)<old.nextTry))return;
     busy=key;
     try{
       let record;
-      try{record=await run(node,stamp,{...inputs,now})}catch{record=wait('行情或分析暂不可用')}
+      // Rebuild from the published decision without replaying close side effects.
+      const close=revised?inputs.market:inputs.close;
+      try{record=await run(node,stamp,{...inputs,now,close})}catch{record=wait('行情或分析暂不可用')}
       const end=now();
       if(day!==end.slice(0,10))return;
       const nextTry=seconds(end)+(node.kind==='close'?300:12);

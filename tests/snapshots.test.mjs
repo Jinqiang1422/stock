@@ -7,6 +7,20 @@ import {tmpdir} from 'node:os';
 import {pageCache,acceptsGzip,revision} from '../src/snapshots.mjs';
 import {reuseFit} from '../src/ai-screen.mjs';
 
+test('手动收盘更新跳过节流，排在后台检查之后，同一轮只强制刷新一次',async()=>{
+  const {refreshQueue}=await import('../src/snapshots.mjs');
+  const calls=[];
+  const check=refreshQueue(async force=>{calls.push(force);if(calls.length===1)throw Error('断网')});
+  const auto=check().catch(e=>e.message);
+  await Promise.all([check(true),check(true)]);
+  assert.equal(await auto,'断网');
+  await check();
+  assert.deepEqual(calls,[false,true]);
+  assert.equal(check.busy(),false);
+  await check(true);
+  assert.deepEqual(calls,[false,true,true]);
+});
+
 async function fixture(t){
   const dir=await mkdtemp(join(tmpdir(),'zhishi-test-'));
   t.after(()=>rm(dir,{force:true,recursive:true}));

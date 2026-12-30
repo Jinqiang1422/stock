@@ -265,3 +265,88 @@ test('simultaneous publishers cannot overwrite a newer close, even on the same d
   await assert.rejects(publish(market,chosen.viewId));
   assert.equal((await readMarket()).decisionId,chosen.decisionId);
 });
+
+test('强制刷新绕过同日估值旧档，核验后统一候选池和后续读取',async t=>{
+  const cwd=await fixture(t);
+  const {pathToFileURL}=await import('node:url');
+  const load=name=>import(pathToFileURL(join(cwd,'src',name+'.mjs')));
+  const {refresh}=await load('market');
+  const {cached,valuations}=await load('history');
+  const {reportKeys}=await load('strategy');
+  const day=market.date;
+  t.mock.method(Date,'now',()=>Date.parse(day+'T16:00:00+08:00'));
+  const days=market.history.sh600000.slice(-60).map(([date])=>({date,close:4000}));
+  const rows=Array.from({length:4000},(_,i)=>({SECURITY_CODE:String(600000+i),SECURITY_NAME_ABBR:'样本',
+    TRADE_DATE:day,CLOSE_PRICE:10.1,CHANGE_RATE:1,FREE_SHARES_A:1e8,PE_TTM:10,BOARD_NAME:'样本行业'}));
+  await cached('values-'+day,async()=>rows);
+  await cached('benchmark-'+day,async()=>days);
+  await cached('policy-v4-'+days[0].date+'-'+day,async()=>({start:days[0].date,end:day,events:[],missing:[]}));
+  for(const {key,period} of reportKeys(day,day))await cached(key,async()=>rows.map(r=>[r.SECURITY_CODE,
+    {period,disclosed:'2026-10-01',profit:1,growth:5,revenueGrowth:5,cashPerShare:1}]));
+  let reads=0;
+  t.mock.method(globalThis,'fetch',async url=>{
+    if(url.includes('minute/query?')){
+      const id=url.split('=').pop(),date=day.replaceAll('-','');
+      const q={1:id,3:4000,4:4000,30:date+'150000',32:0};
+      return Response.json({data:{[id]:{qt:{[id]:q},data:{date,data:['1500 4000 1']}}}});
+    }
+    if(url.includes('hq.sinajs.cn')){
+      const q=Object.assign(Array(33).fill(''),{1:10,2:10,3:10.1,4:10.1,5:10,8:10000,9:100500,30:day,31:'15:01:00'});
+      return new Response(url.split('=').pop().split(',').map(id=>'var hq_str_'+id+'="'+q.join(',')+'";').join('\n'));
+    }
+    if(url.includes('RPT_VALUEANALYSIS_DET')){
+      reads++;
+      return Response.json({result:{pages:1,count:rows.length,data:rows}});
+    }
+    throw Error('非预期数据请求');
+  });
+  rows[0].PE_TTM=70;
+  const result=await refresh(true,{last:{date:day,unified:1}});
+  assert.equal(result.stocks[0].pe,70);
+  assert.equal(result.plan.pool.some(s=>s.id==='sh600000'),false);
+  assert.equal((await valuations(day))[0].PE_TTM,70);
+  assert.equal(reads,1);
+  rows.pop();
+  await assert.rejects(refresh(true,{last:result}),/覆盖不足/);
+  assert.equal((await valuations(day)).length,4000);
+});
+
+test('同日撤销精选时跟踪失败，次日及重建均拒绝失效委托',async t=>{
+  const cwd=await fixture(t);
+  const {pathToFileURL}=await import('node:url');
+  const {publish,prepareView}=await import(pathToFileURL(join(cwd,'src/dashboard.mjs')));
+  const {cached}=await import(pathToFileURL(join(cwd,'src/history.mjs')));
+  const input=structuredClone(market),day=input.date;
+  input.unified=1;
+  input.plan.version=3;
+  for(let i=input.stocks.length;i<4000;i++)input.stocks.push({...input.stocks[0],id:'sh'+(600000+i)});
+  for(const s of input.stocks)Object.assign(s,{traded:true,volume:30027900,previous:s.close-.05});
+  await cached('benchmark-'+day,async()=>[{date:'2026-12-14'},{date:day}]);
+  const first=await publish(input,null);
+  assert.equal(first.picks.length,3);
+  const file=join(cwd,'data/swing-'+day+'.json'),old=await readFile(file);
+  const tomorrow=structuredClone(input);
+  tomorrow.date=tomorrow.plan.date='2026-12-16';
+  for(const s of tomorrow.indices)s.date=tomorrow.date;
+  for(const s of tomorrow.stocks)Object.assign(s,{previous:s.close,low:s.close-.2,open:s.close-.1,high:s.close+.03,pct:0});
+  await cached('benchmark-'+tomorrow.date,async()=>[{date:day},{date:tomorrow.date}]);
+  const valid=await prepareView(tomorrow);
+  assert.deepEqual(valid.tracking.rows.map(r=>r.state),['open','open','open']);
+  assert.equal(valid.tracking.gap,false);
+  await rm(join(cwd,'data/replay/benchmark-'+day+'.gz'));
+  for(const id of Object.keys(input.plan.notices))input.plan.notices[id]='risk';
+  const revised=await publish(input,first.viewId);
+  assert.deepEqual(revised.picks,[]);
+  assert.equal(revised.tracking.unavailable,true);
+  const invalidated=JSON.parse(await readFile(file));
+  assert.equal(invalidated.decisionId,revised.decisionId);
+  assert.deepEqual(invalidated.pending,[]);
+  // Simulate interruption between pointer commit and export of the replacement archive.
+  await writeFile(file,old);
+  const next=await publish(tomorrow,revised.viewId);
+  assert.deepEqual(next.tracking.rows,[]);
+  assert.equal(next.tracking.gap,true);
+  const retry=await publish(tomorrow,next.viewId);
+  assert.deepEqual(retry.tracking.rows,[]);
+  assert.equal(retry.tracking.gap,true);
+});
