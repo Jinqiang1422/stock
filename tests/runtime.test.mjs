@@ -8,7 +8,7 @@ import {spawn,execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {createServer} from 'node:net';
 import {setTimeout as wait} from 'node:timers/promises';
-import {requestCache} from '../src/snapshots.mjs';
+import {requestCache,revision} from '../src/snapshots.mjs';
 import {priceIndex} from '../src/review.mjs';
 import {closeRows,closeBatch} from '../src/market.mjs';
 import {alignBars} from '../src/strategy.mjs';
@@ -162,10 +162,30 @@ test('preview handles concurrent bars, invalid input, private APIs and HTML reva
     assert.equal((await post('{')).status,400);
     assert.equal((await post('a'.repeat(2049))).status,413);
     assert.equal((await post('{"date":"2000-01-01"}')).status,409);
+    const status=await (await fetch(origin+'/api/status')).json();
+    assert.match(status.revision,/^[a-f0-9]{64}$/);
+    assert.match(html,new RegExp(status.viewId));
+    const current={date:status.date,revision:status.revision,decisionId:status.decisionId};
+    for(const key of ['revision','decisionId']){
+      assert.equal((await post(JSON.stringify({...current,[key]:'old',ids:['sh600000']}))).status,409);
+    }
+    const fetchBars=revision=>fetch(origin+'/api/bars/sh600000',{headers:{'X-Revision':revision,'X-Decision':status.decisionId}});
+    assert.equal((await fetchBars('old')).status,409);
+    const simple=await (await fetchBars(status.revision)).json();
+    assert.equal(simple.analysis,undefined);
+    assert.deepEqual(simple.bars,bars[0].bars);
+    const archives=async()=>revision((await readdir(join(cwd,'data'))).map(f=>join(cwd,'data',f)));
+    const before=await archives();
+    for(const path of ['ai-screen','research','pulse']){
+      const r=await fetch(origin+'/api/'+path,{method:'POST',headers:{origin,'X-Local':'1','Content-Type':'application/json'},
+        body:JSON.stringify({...current,id:'sh600000',revision:'obsolete'})});
+      assert.equal(r.status,409);
+    }
     await writeFile(join(cwd,'public/style.css'),'body{color:red}');
     await wait(300);
     const changed=await fetch(origin,{headers});
     assert.equal(changed.status,200);
+    assert.equal(await archives(),before);
     assert.match(await changed.text(),/body\{color:red\}/);
     assert.equal((await fetch(origin+'/api/status')).status,200);
     assert.equal((await fetch(origin+'/api/live')).status,403);
@@ -180,4 +200,68 @@ test('preview handles concurrent bars, invalid input, private APIs and HTML reva
   }finally{
     if(child.exitCode===null){child.kill();await once(child,'exit')}
   }
+});
+
+test('only a complete candidate can replace the active view, and offline export retries safely',async t=>{
+  const cwd=await fixture(t);
+  const {pathToFileURL}=await import('node:url');
+  const load=file=>import(pathToFileURL(join(cwd,'src',file+'.mjs')));
+  const {publish}=await load('dashboard');
+  const {readMarket}=await load('publication');
+  const manifest=async()=>JSON.parse(await readFile(join(cwd,'data/active.json')));
+  const snapshot=JSON.parse(await readFile(join(cwd,'data/market.json')));
+  const a=await publish(snapshot,null);
+  const first=await manifest();
+  assert.equal(first.viewId,a.viewId);
+  assert.doesNotMatch(await readFile(join(cwd,'data',first.marketFile),'utf8'),/DO_NOT_EXPORT/);
+  const changed=structuredClone(snapshot);
+  changed.stocks[0].amount++;
+  await rm(join(cwd,'index.html'));
+  await mkdir(join(cwd,'index.html'));
+  const b=await publish(changed,a.viewId);
+  assert.notEqual(b.revision,a.revision);
+  assert.equal((await readMarket()).revision,b.revision);
+  await assert.rejects(publish(snapshot,a.viewId),/已更新/);
+  await rm(join(cwd,'index.html'),{recursive:true});
+  await publish(await readMarket(),b.viewId);
+  assert.match(await readFile(join(cwd,'index.html'),'utf8'),new RegExp(b.viewId));
+  await assert.rejects(publish({...changed,stocks:[]},b.viewId));
+  assert.equal((await manifest()).viewId,b.viewId);
+  await writeFile(join(cwd,'data',(await manifest()).marketFile),'{}');
+  assert.equal((await readMarket()).revision,a.revision);
+  await publish(await readMarket(),a.viewId);
+  assert.equal((await manifest()).viewId,a.viewId);
+  await writeFile(join(cwd,'data',first.marketFile),'{}');
+  assert.equal((await readMarket()).revision,a.revision);
+  await writeFile(join(cwd,'data/market.json'),JSON.stringify(changed));
+  await assert.rejects(readMarket(),/校验失败/);
+});
+
+test('simultaneous publishers cannot overwrite a newer close, even on the same day',async t=>{
+  const cwd=await fixture(t);
+  const {pathToFileURL}=await import('node:url');
+  const {publish}=await import(pathToFileURL(join(cwd,'src/dashboard.mjs')));
+  const {identify,readMarket}=await import(pathToFileURL(join(cwd,'src/publication.mjs')));
+  const a=await publish(market,null);
+  const before=await identify(market);
+  const stamp=await identify({...market,updated:'2026-12-15T17:00:00'});
+  assert.equal(stamp.revision,before.revision);
+  assert.equal(stamp.decisionId,before.decisionId);
+  const amended=structuredClone(market);
+  amended.plan.notices.sh600000='risk';
+  const b=await identify(amended);
+  assert.equal(b.revision,before.revision);
+  assert.notEqual(b.decisionId,before.decisionId);
+  const other=structuredClone(market);
+  other.stocks[1].amount++;
+  const results=await Promise.allSettled([publish(amended,a.viewId),publish(other,a.viewId)]);
+  const wins=results.filter(r=>r.status==='fulfilled');
+  assert.equal(wins.length,1);
+  assert.match(results.find(r=>r.status==='rejected').reason.message,/已更新/);
+  const chosen=wins[0].value;
+  assert.equal((await readMarket()).decisionId,chosen.decisionId);
+  assert.match(await readFile(join(cwd,'index.html'),'utf8'),new RegExp(chosen.viewId));
+  await rm(join(cwd,'public/style.css'));
+  await assert.rejects(publish(market,chosen.viewId));
+  assert.equal((await readMarket()).decisionId,chosen.decisionId);
 });

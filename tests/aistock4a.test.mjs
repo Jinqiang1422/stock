@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {stageSummary,stageCurrent,sectorRadar} from '../src/aistock4a.mjs';
+import {mkdir,mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join,dirname} from 'node:path';
+import {setTimeout as wait} from 'node:timers/promises';
+import {createAistock,stageSummary,stageCurrent,sectorRadar} from '../src/aistock4a.mjs';
 
 const day='2026-12-24',old='2026-11-27';
 test('阶段更新同时检查市场快照和信号日期，半途退出可补跑',()=>{
@@ -30,6 +34,64 @@ function example(){
     new Map([[code,{dates:[day],bars:[[10,close]],signals:[{...stock}]}]])
   ];
 }
+async function writeStage(dir){
+  const [market,raw,sectors,pool,[group],,charts]=example();
+  raw.sh000300.nodes[0].close=100;
+  for(const [name,data] of Object.entries({'snapshot/market':market,'raw/klines':raw,
+    'snapshot/sectors':sectors,'snapshot/focus_pool':pool,'snapshot/members/_index':{pt1:{}},
+    'snapshot/members/pt1':group,'snapshot/charts/sh600000':charts.get('sh600000')})){
+    const file=join(dir,name+'.json');
+    await mkdir(dirname(file),{recursive:true});
+    await writeFile(file,JSON.stringify(data));
+  }
+}
+test('同日新版本使用独立目录，任务过期或中断不覆盖上次完整结果，重启只复用同版结果',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'zhishi-stage-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const legacy=join(dir,'store');
+  await writeStage(legacy);
+  await writeFile(join(legacy,'holdings.json'),'private');
+  let snapshot={date:day,plan:{close:100},stocks:example()[5],revision:'first'},runs=0;
+  const opts={dir,installed:()=>true,now:()=>day+'T16:00:00',market:()=>snapshot,
+    positions:()=>[{id:'sh600000'}],refresh:async (s,status,work)=>{
+      runs++;
+      for(const name of ['holdings.json','snapshot/members/pt1.json','snapshot/charts/sh600000.json']){
+        await assert.rejects(readFile(join(work,name)),{code:'ENOENT'});
+      }
+      const seed=JSON.parse(await readFile(join(work,'raw/klines.json')));
+      assert.deepEqual(seed.sh000300?.nodes??[],[]);
+      if(s.revision==='broken')throw Error('interrupted');
+      await writeStage(work);
+      if(s.revision==='switched')snapshot={...s,revision:'broken'};
+    }};
+  let app=createAistock(opts);
+  const status=()=>app({op:'status',personal:true});
+  const update=async()=>{
+    await app({op:'daily'});
+    for(let i=0;i<200;i++){
+      const r=await status();
+      if(!r.status.running)return r;
+      await wait(5);
+    }
+    assert.fail('timeout');
+  };
+  assert.equal((await status()).personal,undefined);
+  assert.equal((await update()).data.revision,'first');
+  assert.equal((await status()).personal.rows[0].sig,'buy');
+  app=createAistock(opts);
+  await update();assert.equal(runs,1);
+  snapshot={...snapshot,revision:'switched'};
+  for(const expected of [2,3]){
+    const stale=await update();
+    assert.equal(runs,expected);
+    assert.equal(stale.data.revision,'first');
+    assert.ok(stale.status.failed.length);
+    assert.equal(stale.personal,undefined);
+  }
+  snapshot={...snapshot,revision:'final'};
+  assert.equal((await update()).data.revision,'final');
+  assert.equal(await readFile(join(legacy,'holdings.json'),'utf8'),'private');
+});
 test('行业日线使用自身日期，过滤无图的静态阶段，保留上游信号字段',()=>{
   const s=stageSummary(...example());
   assert.equal(s.indices[0].asOf,day);

@@ -1,6 +1,6 @@
-import {following,tradingDay} from './calendar.mjs';
+import {following,tradingDay,inSession,closeReadyAt} from './calendar.mjs';
 import {clock} from './market.mjs';
-import {quotes,evaluate,reviewDate,inSession} from './monitor.mjs';
+import {quotes,evaluate,reviewDate} from './monitor.mjs';
 import {indicators,signalForPosition,fiveMinuteBars} from './signals.mjs';
 import {maxStrategyPositions,riskGate} from './risk.mjs';
 import {readReplay} from './history.mjs';
@@ -9,7 +9,7 @@ export const schedule=[
   ['09:30','启动持仓价格监控','start'],['09:45','第一次评估买入信号','entry'],
   ['13:10','第二次评估买入信号','entry'],['14:30','尾盘选股分析','screen'],
   ['14:50','第三次评估买入信号','entry'],['14:55','收盘前风险检查','risk'],
-  ['15:10','收盘复盘及次日选股','close']
+  [closeReadyAt,'收盘复盘及次日选股','close']
 ].map(([time,title,kind])=>({time,title,kind}));
 const pct=(x,ref)=>100*(x/ref-1);
 const print=n=>(n>0?'+':'')+n.toFixed(2)+'%';
@@ -125,6 +125,7 @@ export async function inspectNode(node,stamp,{market,positions,getQuotes=quotes,
     details.push(...evaluated);
     summary=`精选 ${picks.length} 只 · 满足限价、风控和放量突破 ${signals} 只`;
   }
+  if(market().decisionId!==d.decisionId)return wait('收盘数据已更新，重新评估');
   if(missing)details.push(`${missing} 只报价缺失、时间不符或未成交，已跳过。`);
   if(!held&&!checking&&kind!=='screen')details.push('持仓不可用，未纳入跟踪池。');
   return {...result(summary,details,incomplete?'partial':'done'),coverage:sampled.length};

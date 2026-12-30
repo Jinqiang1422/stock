@@ -7,6 +7,8 @@ curl.exe -sf --max-time 2 "%URL%api/status" >nul 2>nul
 if not errorlevel 1 goto show
 call scripts\find-node.cmd
 if errorlevel 1 goto offline
+if exist "data\active.json" goto launch
+if exist "data\previous.json" goto launch
 if exist "data\market.json" goto launch
 echo Downloading the first verified market snapshot...
 "%NODE%" src\market.mjs
@@ -16,7 +18,7 @@ if errorlevel 1 (
  exit /b 1
 )
 :launch
-start "Zhishi" /min "%NODE%" server.mjs
+start "Zhishi" /min "%NODE%" "%~dp0server.mjs"
 for /l %%a in (1,1,8) do (
  timeout /t 1 /nobreak >nul
  curl.exe -sf --max-time 2 "%URL%api/status" >nul 2>nul

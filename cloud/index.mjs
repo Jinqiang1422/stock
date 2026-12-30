@@ -1,4 +1,5 @@
 import {runWatch} from './watch.mjs';
+import {closeReadyAt} from '../src/calendar.mjs';
 import {clock,refresh} from '../src/market.mjs';
 import {report} from '../src/model.mjs';
 import {buildText,due,sendTo,validConfig} from '../src/notify.mjs';
@@ -20,7 +21,7 @@ export function createRunner({now=clock,load=()=>refresh(true,{persist:false}),s
       if(!validConfig(config))throw Error('请检查飞书机器人的云端配置');
       if(reserved===day)return '该实例本期已处理';
     }
-    if([0,6].includes(new Date(day).getUTCDay())||stamp.slice(11,16)<'15:10')return '非工作日或尚未收盘，不发送';
+    if([0,6].includes(new Date(day).getUTCDay())||stamp.slice(11,16)<closeReadyAt)return '非工作日或尚未收盘，不发送';
     let data;
     for(let n=0;n<3;n++){
       try{

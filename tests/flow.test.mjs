@@ -182,3 +182,14 @@ test('只在交易时段按分钟运行，重启去重、失败留存、恢复�
   assert.equal(saved.samples,2);
   time='2026-12-22T08:00:00';await job.tick();assert.equal(calls,3);assert.equal(job.status().snapshot,null);
 });
+
+test('采集中切换收盘股票池时丢弃旧任务，不混入盘中报价和资金榜',async()=>{
+  let version='before',writes=0;
+  const job=await createFlowMonitor({stocks:()=>[],now:()=>morning,universeRevision:()=>version,
+    load:async()=>null,loadClose:async()=>null,save:async()=>{writes++},
+    fetchData:async()=>{version='after';return input(morning)}});
+  await job.tick();
+  assert.equal(job.status().snapshot,null);
+  assert.equal(job.live().tape,null);
+  assert.equal(writes,0);
+});

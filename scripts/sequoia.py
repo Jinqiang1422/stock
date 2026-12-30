@@ -17,6 +17,7 @@ from types import SimpleNamespace
 import pandas as pd
 
 from dotenv import load_dotenv
+from stage_market import active_close, ChangedClose
 from sequoia_x.core.config import DATA_PROVIDERS, Settings
 from sequoia_x.data.engine import A_SHARE_CLOSE, DataEngine, shanghai_now, shanghai_today
 from sequoia_x.data.providers.base import ProviderError
@@ -59,11 +60,11 @@ def observe(cls):
         logger.removeHandler(issues)
 
 
-def shared_close(settings, root):
+def shared_close(settings, root, revision=None):
     """Use the same completed session as the dashboard. TickFlow supplies history only."""
     if settings.data_provider != "tickflow":
         return None
-    data = json.loads((root / "market.json").read_text(encoding="utf-8"))
+    data = active_close(root, revision)
     day = data["date"]
     now = shanghai_now()
     if (not data.get("unified") or day != now.date().isoformat() or now.time() < A_SHARE_CLOSE
@@ -114,6 +115,7 @@ def shared_close(settings, root):
     return SimpleNamespace(
         source="tickflow", trade_date=date.fromisoformat(day), db_path=str(path), previous=previous,
         shared=bars, excluded=sorted(active.keys() - bars.keys()), updated=data["updated"],
+        revision=data.get("revision"),
         get_local_symbols=lambda: list(bars),
         get_instrument=lambda code: SimpleNamespace(name=active[code]["name"]) if code in active else None,
         get_circulating_market_caps=lambda codes: {
@@ -174,7 +176,7 @@ class ScanWindow:
         return self.frames[symbol].copy()
 
 
-def run_strategy(cls, engine, settings, notify):
+def run_strategy(cls, engine, settings, notify, check=None):
     key = cls.webhook_key
     emit(step=key)
     try:
@@ -193,6 +195,8 @@ def run_strategy(cls, engine, settings, notify):
                 notifier = FeishuNotifier(settings, engine=engine, show_market_source=cls in MARKET)
                 # Large RPS screens can exceed the per-card payload limit.
                 for start in range(0, len(codes), 100):
+                    if check:
+                        check()
                     notifier.send(codes[start:start + 100], cls.__name__, key)
             group["pushFailed"] = bool(delivery.count)
         except Exception:
@@ -248,6 +252,7 @@ def main():
     parser.add_argument("--fallbacks", nargs="*", choices=DATA_PROVIDERS, default=[])
     parser.add_argument("--cards", action="store_true")
     parser.add_argument("--last-day", type=date.fromisoformat)
+    parser.add_argument("--revision")
     args = parser.parse_args()
     load_dotenv(".env")
     if "tushare" in (args.source, *args.fallbacks) and not os.getenv("TUSHARE_TOKEN", "").strip():
@@ -265,8 +270,13 @@ def main():
         emit(done=True, day=engine.trade_date.isoformat() if engine else None)
         return 0
 
+    root = Path(__file__).resolve().parents[1] / "data"
+    check = (lambda: active_close(root, args.revision)) if args.revision else None
     try:
-        engine = shared_close(settings, Path(__file__).resolve().parents[1] / "data")
+        engine = shared_close(settings, root, args.revision)
+    except ChangedClose:
+        emit(problem="收盘版本已变化，请重新扫描")
+        return 1
     except (ProviderError, OSError, sqlite3.Error, ValueError, KeyError, IndexError, TypeError):
         engine = None
     problem = ""
@@ -281,12 +291,12 @@ def main():
             window = ScanWindow(engine, symbols, folder)
             try:
                 for cls in MARKET:
-                    groups.append(run_strategy(cls, window, settings, args.cards))
+                    groups.append(run_strategy(cls, window, settings, args.cards, check))
             finally:
                 # The upstream RPS connection's transaction context does not close
                 # the handle. Release its reference cycle before Windows unlinks it.
                 gc.collect()
-    groups.append(run_strategy(PrivatePlacementStrategy, engine, settings, args.cards))
+    groups.append(run_strategy(PrivatePlacementStrategy, engine, settings, args.cards, check))
     names = {}
     if engine:
         for code in {c for group in groups for c in group["codes"]}:
@@ -296,6 +306,7 @@ def main():
     emit(done=True, problem=problem, report=dict(
         day=engine.trade_date.isoformat() if engine else None,
         noticeDay=shanghai_today().isoformat(),
+        revision=getattr(engine, "revision", None),
         shared=getattr(engine, "updated", None), excluded=getattr(engine, "excluded", []),
         source=engine.source if engine else None, covered=len(symbols), groups=groups, names=names))
     return int(bool(problem))

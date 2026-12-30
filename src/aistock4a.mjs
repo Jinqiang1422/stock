@@ -1,17 +1,19 @@
 import {spawn} from 'node:child_process';
 import {existsSync} from 'node:fs';
-import {readFile,writeFile,rename,mkdir,stat} from 'node:fs/promises';
+import {mkdir,mkdtemp,readFile,rm,stat,utimes} from 'node:fs/promises';
 import {createInterface} from 'node:readline';
+import {closeReadyAt} from './calendar.mjs';
 import {clock,pathTo} from './market.mjs';
+import {atomicWrite,readJson,saveJson} from './storage.mjs';
 
-const root=pathTo('data/aistock4a'), store=root+'/store', backend=root+'/upstream/backend';
+const root=pathTo('data/aistock4a'),backend=root+'/upstream/backend';
 const python=root+'/venv/'+(process.platform==='win32'?'Scripts/python.exe':'bin/python');
-const installed=()=>existsSync(python)&&existsSync(backend+'/main.py');
-const read=file=>readFile(store+'/'+file,'utf8').then(JSON.parse).catch(()=>null);
+const available=()=>existsSync(python)&&existsSync(backend+'/main.py');
+const reader=dir=>file=>readJson(dir+'/'+file).catch(()=>null);
 const stockCode=/^(sh6|sz[03]|bj[498])\d{5}$/;
 
 // Pass OS essentials only. Model settings, if configured, belong to the upstream instance.
-function launch(args){
+function launch(store,args){
   const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>
     /^(path|systemroot|windir|temp|tmp|home|userprofile|appdata|localappdata|lang|comspec|pathext)$/i.test(key)));
   Object.assign(env,{ASTOCK_DATA_DIR:store,APP_PROFILE:'oss',STORAGE_READ:'files',PYTHONUTF8:'1',PYTHONUNBUFFERED:'1'});
@@ -42,7 +44,7 @@ export function stageSummary(market,raw,sectors,pool,groups,stocks,charts){
       members.set(m.code,{...row,industry:g.name});
     }
   }
-  const current=covered>0&&pool?.date===day&&pool.signals_as_of===day&&!!pool.window_from;
+  const current=covered>0&&stageCurrent(day,market,pool)&&!!pool.window_from;
   const focus=[];
   if(current)for(const s of pool.items){
     const m=members.get(s.code);
@@ -70,11 +72,12 @@ export function sectorRadar(radar,day){
   return {source:radar.source,rows:radar.rows.map(r=>subset(r,'code name main main5 main20 chg'))};
 }
 
-async function load(snapshot){
+async function load(snapshot,store){
+  const read=reader(store);
   const {stocks}=snapshot;
   const [market,raw,sectors,pool,index]=await Promise.all(['snapshot/market.json','raw/klines.json',
     'snapshot/sectors.json','snapshot/focus_pool.json','snapshot/members/_index.json'].map(read));
-  if(!market||!raw)return null;
+  if(!market?.date||!raw)return null;
   const groups=await Promise.all(Object.keys(index||{}).filter(k=>/^pt\d+$/.test(k)).map(k=>read('snapshot/members/'+k+'.json')));
   const charts=new Map(await Promise.all((pool?.items||[]).filter(s=>stockCode.test(s.code))
     .map(async s=>[s.code,await read('snapshot/charts/'+s.code+'.json')])));
@@ -97,17 +100,16 @@ async function load(snapshot){
   return state;
 }
 
-async function names(stocks){
+async function names(store,stocks){
   const file=store+'/snapshot/stock_names.json';
   const items=stocks.filter(s=>stockCode.test(s.id)).map(({id:code,name})=>({code,name}));
   if(!items.length)throw Error('股票名称缺失');
   await mkdir(store+'/snapshot',{recursive:true});
-  await writeFile(file+'.tmp',JSON.stringify({as_of:clock().slice(0,19),source:'zhishi',count:items.length,total_expected:items.length,items}));
-  await rename(file+'.tmp',file);
+  await saveJson(file,{as_of:clock().slice(0,19),source:'zhishi',count:items.length,total_expected:items.length,items});
 }
 
-async function run(module,args=[],progress){
-  const task=launch(module==='shared'?[pathTo('scripts/stage_market.py'),...args]:['-m',module,...args]);
+async function execute(store,module,args=[],progress){
+  const task=launch(store,module==='shared'?[pathTo('scripts/stage_market.py'),...args]:['-m',module,...args]);
   createInterface({input:task.stdout}).on('line',line=>{
     const m=/^\[(\d+\/\d+)\]/.exec(line);
     if(m&&progress)progress(m[1]);
@@ -119,7 +121,9 @@ async function run(module,args=[],progress){
 }
 
 // Only run public market jobs. In particular, EOD also writes P&L and can run simulated trades.
-async function refresh(snapshot,status){
+async function refreshStage(snapshot,status,store){
+  const read=reader(store);
+  const run=(...args)=>execute(store,...args);
   async function step(label,fn,required=false){
     status.step=label;
     try{await fn()}catch{
@@ -127,12 +131,12 @@ async function refresh(snapshot,status){
       if(required)throw Error(label);
     }
   }
-  const shared=(module,progress)=>run('shared',[module,snapshot.updated],progress);
-  await step('股票名称',()=>names(snapshot.stocks),true);
+  const shared=(module,progress)=>run('shared',[module,snapshot.revision||snapshot.updated],progress);
+  await step('股票名称',()=>names(store,snapshot.stocks),true);
   await step('指数与市场情绪',()=>run('jobs.fetch_daily',['--only','sh000001,sz399001,sz399006,sh000688,sh000300']),true);
   const raw=await read('raw/klines.json');
   if(endOf(raw?.sh000300)!==snapshot.date||!(Math.abs(raw.sh000300.nodes.at(-1).close-snapshot.plan.close)<=.01)){
-    status.failed.push('沪深300 与知势收盘日期不一致');return;
+    status.failed.push('沪深300 与知势收盘日期或点位不一致');throw Error('benchmark');
   }
   await step('行业日线',async()=>{
     if(!Object.keys(raw).some(k=>k.startsWith('pt')))await run('jobs.fetch_sector_klines');
@@ -142,8 +146,8 @@ async function refresh(snapshot,status){
   const map=await stat(store+'/snapshot/flow_sector_map.json').catch(()=>null);
   if(!map||Date.now()-map.mtimeMs>7*86400000||!existsSync(store+'/snapshot/flow_members.json'))
     await step('行业映射',()=>run('tools.build_flow_sector_map'));
-  await step('成分股阶段',()=>shared('jobs.fetch_members',n=>status.step='成分股阶段 '+n));
-  await step('突破与破位',()=>shared('jobs.build_focus_pool'));
+  await step('成分股阶段',()=>shared('jobs.fetch_members',n=>status.step='成分股阶段 '+n),true);
+  await step('突破与破位',()=>shared('jobs.build_focus_pool'),true);
   await step('量能异动',()=>shared('screener'));
   await step('擒龙与首板',()=>run('jobs.dragon_daily',['--date',snapshot.date]));
   await step('资金雷达',()=>run('jobs.flow_radar',['--date',snapshot.date]));
@@ -154,25 +158,98 @@ export function stageCurrent(day,market,pool){
   return market?.date===day&&pool?.date===day&&pool.signals_as_of===day;
 }
 
-export function createAistock({market,positions,preview=false}){
-  let status={running:false,failed:[]},cache,checkedDay;
+// The upstream jobs reuse same-day files and can read portfolios from their data dir.
+// Carry only public history into an empty workspace. Never seed today's bars or signals.
+async function seed(dir,work,day){
+  for(const name of ['raw','snapshot','dragon'])await mkdir(work+'/'+name);
+  const legacy=dir+'/store',history=dir+'/history';
+  const raw=await reader(history)('raw/klines.json')||await reader(legacy)('raw/klines.json')||{};
+  const bars={};
+  for(const [code,series] of Object.entries(raw)){
+    if(!/^(pt\d+|sh000001|sz399001|sz399006|sh000688|sh000300)$/.test(code))continue;
+    const nodes=series?.nodes??series;
+    if(Array.isArray(nodes))bars[code]={nodes:nodes.filter(b=>b.date<day)};
+  }
+  await saveJson(work+'/raw/klines.json',bars);
+  const prior=bars.sh000300?.nodes.at(-1)?.date;
+  const files=['raw/sectors_meta.json','raw/sector_bk_map.json','raw/sector_klines_seed.json',
+    'snapshot/flow_sector_map.json','snapshot/flow_members.json'];
+  if(/^\d{4}-\d\d-\d\d$/.test(prior))files.push('dragon/pool-'+prior+'.json');
+  for(const file of files){
+    const from=(existsSync(history+'/'+file)?history:legacy)+'/'+file;
+    if(existsSync(from))await copyInput(from,work+'/'+file);
+  }
+}
+
+async function copyInput(from,to){
+  const {mtime}=await stat(from);
+  await atomicWrite(to,await readFile(from));
+  await utimes(to,mtime,mtime);
+}
+
+async function keepHistory(dir,work,day){
+  const history=dir+'/history';
+  for(const name of ['raw','snapshot','dragon'])await mkdir(history+'/'+name,{recursive:true});
+  for(const file of ['raw/klines.json','snapshot/flow_sector_map.json','snapshot/flow_members.json','dragon/pool-'+day+'.json']){
+    if(existsSync(work+'/'+file))await copyInput(work+'/'+file,history+'/'+file);
+  }
+}
+
+export function createAistock({market,positions,preview=false,dir=root,installed=available,now=clock,refresh=refreshStage}){
+  let status={running:false,failed:[]},cache,checked;
+  const key=s=>s.date+':'+(s.revision||s.updated);
+  const matches=(s,info)=>info?.asOf===s.date&&info.bench===s.date&&
+    (s.revision?info.revision===s.revision:!!s.updated&&info.updated===s.updated);
+  const published=dir+'/stage.json';
+  async function completed(){
+    const data=await reader(dir)('stage.json');
+    if(!Array.isArray(data?.focus)||!Array.isArray(data?.members)||!data.members.length||
+      data.members.some(row=>!Array.isArray(row)||row[0]!==row[1]?.code))return null;
+    return data;
+  }
+  async function readStage(snapshot){
+    const data=await completed();
+    if(!data)return load(snapshot,dir+'/store');
+    return {...data,members:new Map(data.members)};
+  }
+  async function update(snapshot){
+    const work=await mkdtemp(dir+'/run-');
+    try{
+      await seed(dir,work,snapshot.date);
+      await refresh(snapshot,status,work);
+      status.step='核验阶段结果';
+      const info=await load(snapshot,work);
+      if(!info?.focus||!info.universe||info.bench!==snapshot.date){
+        status.failed.push('阶段或信号数据不完整');
+        return;
+      }
+      if(key(snapshot)!==key(market())){
+        status.failed.push('收盘版本已变化，请重新更新');
+        return;
+      }
+      await saveJson(published,{...info,members:[...info.members],revision:snapshot.revision,updated:snapshot.updated});
+      await keepHistory(dir,work,snapshot.date).catch(()=>status.failed.push('缓存历史行情'));
+    }finally{await rm(work,{recursive:true,force:true})}
+  }
   return async input=>{
     if(!installed())return {installed:false};
     const snapshot=market();
-    const now=clock();
-    const canRun=!preview&&now.slice(0,10)===snapshot.date&&now.slice(11,16)>='15:10';
+    const stamp=now();
+    const canRun=!preview&&stamp.slice(0,10)===snapshot.date&&stamp.slice(11,16)>=closeReadyAt;
     if(input.op==='daily'){
-      if(!canRun||status.running||checkedDay===snapshot.date)return;
-      checkedDay=snapshot.date;
-      const [index,pool]=await Promise.all([read('snapshot/market.json'),read('snapshot/focus_pool.json')]);
-      if(snapshot.date!==market().date||stageCurrent(snapshot.date,index,pool))return;
+      if(!canRun||status.running||checked===key(snapshot))return;
+      checked=key(snapshot);
+      const info=await completed();
+      if(key(snapshot)!==key(market())||matches(snapshot,info))return;
     }
     if(input.op==='refresh'||input.op==='daily'){
       if(!canRun)throw Error('需在交易日 15:10 后取得当天知势收盘数据。');
       if(!status.running){
-        checkedDay=snapshot.date;
+        checked=key(snapshot);
         status={running:true,step:'准备行情',failed:[]};
-        void refresh(snapshot,status).catch(()=>{}).finally(()=>{
+        void update(snapshot).catch(()=>{
+          if(!status.failed.includes(status.step))status.failed.push(status.step);
+        }).finally(()=>{
           status.running=false;status.step=null;cache=null;
         });
       }
@@ -181,19 +258,20 @@ export function createAistock({market,positions,preview=false}){
     // Cross-checking a shortlist needs only public local snapshots, never the Python UI or the ledger.
     const local=input.op==='summary';
     if(local&&status.running)return null;
-    if(!cache||cache.snapshot!==snapshot||Date.now()-cache.at>60000){
-      const value=load(snapshot).catch(error=>{
+    if(!cache||cache.key!==key(snapshot)||Date.now()-cache.at>60000){
+      const value=readStage(snapshot).catch(error=>{
         if(cache?.value===value)cache=null;
         throw error;
       });
-      cache={snapshot,at:Date.now(),value};
+      cache={key:key(snapshot),at:Date.now(),value};
     }
     const info=await cache.value;
-    if(local)return status.running||snapshot!==market()?null:info;
+    const current=key(snapshot)===key(market())&&matches(snapshot,info);
+    if(local)return !status.running&&current?info:null;
     if(!info)return {installed:true,status,canRun};
     const {members,...data}=info;
     const result={installed:true,status,canRun,data};
-    if(input.personal===true&&info.asOf===snapshot.date){
+    if(input.personal===true&&current){
       const held=positions()?.map(p=>p.id)??null;
       const ids=new Set([...(held||[]),...(Array.isArray(input.watch)?input.watch:[])]);
       result.personal={held,rows:[...ids].filter(id=>stockCode.test(id)).map(code=>members.get(code)||{code})};

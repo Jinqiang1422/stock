@@ -1,25 +1,18 @@
-import {tradingDay,following} from './calendar.mjs';
+import {tradingDay,following,inSession} from './calendar.mjs';
 import {clock} from './market.mjs';
 import {trade,replay,valuePortfolio} from './ledger.mjs';
 import {closedSlot,indicators,signalForPosition,signalText} from './signals.mjs';
 import {maxMonitorPositions,riskGate} from './risk.mjs';
 
-export function inSession(now){
-  const t=now.slice(11,16);
-  return tradingDay(now.slice(0,10))&&((t>='09:30'&&t<='11:30')||(t>='13:00'&&t<='15:00'));
-}
+import {levels,holdingDays} from './rules.mjs';
+export {levels,holdingDays,inSession};
+
 export function position({id,cost,bought},today){
   if(typeof id!=='string'||!/^(sh6|sz[03]|bj[498])\d{5}$/.test(id))throw Error('请选择沪深京 A 股');
   if(!['number','string'].includes(typeof cost)||!/^\d{1,6}(\.\d{1,4})?$/.test(String(cost))||+cost<0.01)throw Error('成本价须为正数，最多四位小数');
   if(typeof bought!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(bought)||bought<'1990-12-19'||bought>today||!tradingDay(bought))throw Error('请填写已发生的买入交易日');
   return {id,cost:+cost,bought};
 }
-// Cost is entered in 1/10000 yuan. Round up for take-profit, down for stop-loss, to the first tradable cent.
-export function levels(cost){
-  const units=Math.round(cost*10000);
-  return {upper:Math.ceil(units*110/10000)/100,lower:Math.floor(units*95/10000)/100};
-}
-export const holdingDays=20;
 export function reviewDate(bought) {
   let date=bought;
   for(let i=1;i<holdingDays;i++) date=following(date).toISOString().slice(0,10);
@@ -63,7 +56,7 @@ export function alertText(events){
   }),'\n按你设置的阈值提醒，未自动下单。行情可能延迟，盈亏未另扣交易费用。'].join('\n');
 }
 
-export async function createMonitor({storage,notify,bound,stocks,marketDate=()=>'',getQuotes=quotes,now=clock,getBars,marketCap=()=>0}){
+export async function createMonitor({storage,notify,bound,stocks,stockById=id=>stocks().find(s=>s.id===id),marketDate=()=>'',getQuotes=quotes,now=clock,getBars,marketCap=()=>0}){
   const saved=await storage.load()??[];
   // Legacy rows have no share counts. Leave them intact until explicitly completed.
   let list=Array.isArray(saved)?saved:saved.rows;
@@ -116,10 +109,10 @@ export async function createMonitor({storage,notify,bound,stocks,marketDate=()=>
     if(sample?.slot!==slot)return waiting('正在核验 5 分钟线');
     if(!sample.metrics)return waiting('分钟行情缺失或不完整，稍后重试');
     const date=marketDate(),day=stamp.slice(0,10);
-    const stock=stocks().find(item=>item.id===p.id);
+    const stock=stockById(p.id);
     const gate=riskGate({marketCap:marketCap(),marketDate:date,signalDate:day,positionCount:list.length,
       maxPositions:maxMonitorPositions,alreadyHolding:false,
-      sectorHeld:!!stock?.sector&&list.some(item=>item.id!==p.id&&stocks().find(stockItem=>stockItem.id===item.id)?.sector===stock.sector)});
+      sectorHeld:!!stock?.sector&&list.some(item=>item.id!==p.id&&stockById(item.id)?.sector===stock.sector)});
     const signal=signalForPosition(sample.metrics,q,gate.allowed);
     if(!signal)return waiting('昨收与分钟行情未核对通过，暂停技术信号');
     if(signal.kind==='add'&&!gate.allowed)return waiting(gate.reasons.join('，'));
@@ -248,7 +241,7 @@ export async function createMonitor({storage,notify,bound,stocks,marketDate=()=>
       if(['trade','correct','void'].includes(input.op)){
         const original=trades.find(t=>t.key===input.key);
         if(input.op!=='trade'&&(!original||original.id!==input.id))return {problem:'找不到这笔交易'};
-        const stock=stocks().find(s=>s.id===input.id)??existing??original;
+        const stock=stockById(input.id)??existing??original;
         if(!stock||stock.id!==input.id)return {problem:'请从当前股票列表中选择'};
         const legacy=existing&&!book.accounts.has(input.id);
         let entries,calculated;
@@ -281,7 +274,7 @@ export async function createMonitor({storage,notify,bound,stocks,marketDate=()=>
         await save(list.filter(p=>p!==existing),trades,book,true);clearPrice(input.id);
       }else if(input.op==='add'||input.op==='edit'){
         let p;try{p=position(input,now().slice(0,10))}catch(e){return {problem:e.message}}
-        const s=stocks().find(s=>s.id===p.id);
+        const s=stockById(p.id);
         if(!s)return {problem:'请从当前股票列表中选择'};
         if(input.op==='add'&&existing)return {problem:'已有该股票，请修改现有持仓成本'};
         if(input.op==='edit'&&!existing)return {problem:'找不到这笔持仓'};

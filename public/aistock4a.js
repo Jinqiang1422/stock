@@ -26,17 +26,19 @@ async function stagePage(){
       const action=status.running?`<span class="blue">更新中 · ${txt(status.step)}</span>`:
         `<button class="primary" id="stageRun" ${canRun?'':'disabled'}>更新盘后数据</button>`;
       const stale=data&&data.asOf!==db.date;
+      const unmatched=data&&!stale&&db.revision&&data.revision!==db.revision;
       const delay=data?.sectors.filter(s=>s.asOf!==data.asOf)||[];
       const range=[...new Set(delay.map(s=>s.asOf))].sort();
       const alerts=[
         stale&&`阶段快照 ${data.asOf} 与知势 ${db.date} 不同日，不展示跨日匹配。`,
+        unmatched&&'阶段数据与本次收盘版本未匹配，仅展示原结果。更新后再核对持仓和自选。',
         delay.length&&`${delay.length} 个行业指数仍为 ${range[0]}${range.length>1?' 至 '+range.at(-1):''} 历史数据。`,
         status.failed.length&&'未完成 · '+status.failed.join('、'),
       ].filter(Boolean);
       board.innerHTML=`<section class="surface stage-intro">
         <div class="stage-line"><h2>${data?txt(data.asOf)+' 收盘':'等待首次更新'}</h2>
         ${action}</div>
-        <p>${data?`个股阶段已核对 ${data.universe} 只 · 成分股快照 ${data.covered}/${data.total} 个行业。`:''}独立研究信号，不改变每日精选。${canRun?'':'交易日 15:10 后取得当日收盘数据可更新。'}</p>
+        <p>${data?`个股阶段覆盖 ${data.universe} 只 · 成分股快照 ${data.covered}/${data.total} 个行业。`:''}独立研究信号，不改变每日精选。${canRun?'':'交易日 15:10 后取得当日收盘数据可更新。'}</p>
         ${alerts.map(a=>`<p class="stage-alert">${esc(a)}</p>`).join('')}
         ${data?`<div class="stage-indices">${data.indices.map(i=>`<div>${txt(i.name)} ${badge(i.asOf===data.asOf?i.sub:null)}<small>${i.asOf!==data.asOf?txt(i.asOf):'年线偏离 '+numberText(i.dev250,'%')}</small></div>`).join('')}</div>`:''}
       </section>
@@ -80,7 +82,7 @@ async function stagePage(){
         num(r.close),num(r.pivot),numberText(r.vol_ratio,'×'),...(buy?[num(r.stop),`<button class="blue" data-grade="${esc(r.code)}">${txt(r.grade)} ${txt(r.quality)} ⓘ</button>`]:[]),rel(r.rs60),txt(r.industry)];
     }else if(tab==='personal'){
       rows=personal?.rows;
-      info=(personal?.held?'':'持仓账本不可用。')+'按本机代码匹配，显示上游最近记录的信号，可能早于观察池窗口。缺少覆盖不等于无风险。';
+      info=!personal?'请先更新阶段数据并核对收盘版本。':(personal.held?'':'持仓账本不可用。')+'按本机代码匹配，显示上游最近记录的信号，可能早于观察池窗口。缺少覆盖不等于无风险。';
       cols=['股票','来源','阶段','收盘','年线','RS60','最近信号','信号日','关键点','防守线'];
       values=r=>[stock(r),[personal.held?.includes(r.code)&&'持仓',saved.has(r.code)&&'自选'].filter(Boolean).join(' / '),
         r.sub?badge(r.sub):'未覆盖',num(r.close),num(r.ma250),rel(r.rs60),r.unverified?'待核验':r.sig==='buy'?'突破':r.sig==='sell'?'破位':'—',txt(r.sig_date),r.sig&&!r.unverified?num(r.pivot):'—',r.sig==='buy'&&!r.unverified?num(r.stop):'—'];

@@ -2,7 +2,32 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {simulate,report,exitOrder,analyse,selectPicks,adjusted,swingLevels,swingExit} from '../src/model.mjs';
 import {trackClose} from '../src/swing-track.mjs';
+import {evaluateDay} from '../src/strategy.mjs';
 import snapshot from './fixtures/market.mjs';
+
+test('公告前后复用同一次排名，重新分配仓位不污染前次结果，行情或候选池更换时失效',async t=>{
+  t.mock.method(globalThis,'fetch',async()=>Response.json({data:{list:[],total_hits:0}}));
+  const {date,plan,history}=structuredClone(snapshot);
+  const explicit=await evaluateDay(plan,new Map(Object.entries(history)),{persist:false,includeRanking:true});
+  const pick=explicit.ranking.ranked[0];
+  assert.equal(report({date,...explicit}).analysis[pick].trades,explicit.ranking.analysis[pick].trades);
+  assert.equal(explicit.ranking.analysis[pick].eligible,false);
+  const day=await evaluateDay(plan,new Map(Object.entries(history)),{persist:false});
+  const first=report({date,...day}),id=first.picks[0];
+  assert.equal(first.picks.length,3);
+  day.plan.notices[id]='risk';
+  day.plan.risk.cap=15;
+  const revised=report({date,...day});
+  assert.equal(revised.analysis[id].trades,first.analysis[id].trades);
+  assert.ok(Object.isFrozen(revised.analysis[id].trades));
+  assert.equal(revised.analysis[id].eligible,false);
+  assert.equal(revised.analysis[revised.picks[0]].weight,5);
+  assert.equal(first.analysis[id].weight,15);
+  const replacement={...day.history,[id]:[]};
+  assert.equal(report({date,...day,history:replacement}).analysis[id],undefined);
+  day.plan.pool.find(item=>item.id===id).shares=1;
+  assert.equal(report({date,...day}).analysis[id],undefined);
+});
 
 const rows=Array.from({length:23},(_,i)=>[String(i),99,100,102,98,10000]);
 rows[20]=['signal',99,101,102,98,10000];

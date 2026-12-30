@@ -1,11 +1,26 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {macd,closedSlot,indicators,signalForPosition} from '../src/signals.mjs';
+import {macd,closedSlot,indicators,signalForPosition,fiveMinuteBars} from '../src/signals.mjs';
 import {createMonitor} from '../src/monitor.mjs';
 import {makePush} from '../src/feishu.mjs';
 
 const day='2026-12-17',slot=day+'T10:00:00';
 const stock={id:'sh600000',name:'示例',cost:10,bought:day};
+test('同一批封闭分钟线复用计算，区分回看长度，同一时点修订后失效',async t=>{
+  let source=bars();
+  source.at(-4).high=12;
+  t.mock.method(globalThis,'fetch',async()=>Response.json(source));
+  const rows=await fiveMinuteBars(stock.id),first=indicators(rows,slot);
+  assert.equal(first.high,12);
+  assert.equal(indicators(rows,slot),first);
+  assert.ok(Object.isFrozen(first));
+  assert.equal(indicators(rows,slot,2).high,10.01);
+  source=bars(.3);
+  assert.equal(indicators(await fiveMinuteBars(stock.id),slot).close,10.3);
+  assert.equal(indicators(source,slot).close,10.3);
+  source.at(-1).volume=0;
+  assert.equal(indicators(source,slot),null);
+});
 function bars(move=0.2,volume=20000){
   const rows=[];
   for(const date of ['10','11','14','15','16','17']){

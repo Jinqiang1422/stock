@@ -29,6 +29,10 @@
 !/src/
 !/src/backtest.mjs
 !/src/snapshots.mjs
+!/src/storage.mjs
+!/src/publication.mjs
+!/src/fundamentals.mjs
+!/src/rules.mjs
 !/src/dashboard.mjs
 !/src/evidence.mjs
 !/src/history.mjs

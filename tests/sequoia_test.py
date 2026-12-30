@@ -1,5 +1,7 @@
 """Run with the private Sequoia interpreter. All providers and deliveries are offline."""
 import gc
+import json
+from hashlib import sha256
 import sqlite3
 import sys
 import tempfile
@@ -18,6 +20,33 @@ from sequoia_x.data.providers.base import BarRequest, Instrument, ProviderError,
 
 
 class SequoiaTests(unittest.TestCase):
+    def test_active_close_rejects_switched_wrong_or_missing_revisions(self):
+        from stage_market import active_close
+        root = Path(self.folder)
+        (root / "market.json").write_text('{"updated":"old"}')
+        self.assertEqual(active_close(root)["updated"], "old")
+        revision = "a" * 64
+        fields = {"revision": revision, "date": "2026-12-23", "decisionId": "id"}
+        raw = json.dumps({**fields, "updated": "new"}).encode()
+        market = root / "versions" / sha256(raw).hexdigest() / "market.json"
+        market.parent.mkdir(parents=True)
+        market.write_bytes(raw)
+        pointer = root / "active.json"
+        pointer.write_text(json.dumps({**fields, "marketFile": market.relative_to(root).as_posix()}))
+        self.assertEqual(active_close(root, revision)["updated"], "new")
+        with self.assertRaises(ValueError):
+            active_close(root, "old")
+        market.write_bytes(raw.replace(b'new', b'old'))
+        with self.assertRaises(ValueError):
+            active_close(root)
+        market.write_bytes(raw)
+        pointer.rename(root / "previous.json")
+        pointer.write_text(json.dumps({"revision": revision, "marketFile": "../market.json"}))
+        self.assertEqual(active_close(root, revision)["updated"], "new")
+        (root / "previous.json").unlink()
+        with self.assertRaises(ValueError):
+            active_close(root)
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -144,6 +173,13 @@ class SequoiaTests(unittest.TestCase):
             self.assertFalse(group["pushFailed"])
             self.assertEqual([len(c.args[0]) for c in send.call_args_list], [100, 100, 1])
             self.assertTrue(all(c.args[2] == "rps" for c in send.call_args_list))
+            send.reset_mock()
+            def guard():
+                if send.call_count:
+                    raise ValueError("版本已替换")
+            group = run_strategy(MARKET[-1], self.engine, self.settings, True, guard)
+            self.assertTrue(group["pushFailed"])
+            self.assertEqual(send.call_count, 1)
 
 
 if __name__ == "__main__":

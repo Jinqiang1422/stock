@@ -20,8 +20,11 @@ export async function revision(files,optional=false){
 // Only the public HTML is shared. The JSON APIs always execute their own handlers.
 export function pageCache(files,render,checkMs=0){
   let current,checking;
-  return async function page(snapshot,force=false){
+  return function page(snapshot,force=false){
     if(!force&&current?.snapshot===snapshot&&performance.now()<current.until)return current.value;
+    return resolve(snapshot,force);
+  };
+  async function resolve(snapshot,force){
     if(!checking||force){
       const check=revision(files,true).finally(()=>{if(checking===check)checking=null});
       checking=check;

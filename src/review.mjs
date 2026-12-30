@@ -1,3 +1,5 @@
+import {holdingDays as defaultHoldingDays} from './rules.mjs';
+
 const move=(value,base)=>100*(value/base-1);
 
 // Build only the indexes actually queried during this simulation.
@@ -16,7 +18,7 @@ function adjustCost(cost,row,previous){
   return row?.[8]>0&&previous&&Math.abs(row[8]-previous)>.005?cost*row[8]/previous:cost;
 }
 
-export function reviewTrade(trade,series,dates,holdingDays=20){
+export function reviewTrade(trade,series,dates,holdingDays=defaultHoldingDays){
   const rows=(typeof series==='function'?series:priceIndex(series))(trade.id);
   const entry=dates.indexOf(trade.date),exit=dates.indexOf(trade.exit);
   if(entry<0)return {...trade,review:{complete:false}};
@@ -36,7 +38,7 @@ export function reviewTrade(trade,series,dates,holdingDays=20){
   return {...trade,review};
 }
 
-export function reviewTrades(trades,series,dates,holdingDays=20){
+export function reviewTrades(trades,series,dates,holdingDays=defaultHoldingDays){
   const lookup=typeof series==='function'?series:priceIndex(series);
   return trades.map(trade=>reviewTrade(trade,lookup,dates,holdingDays));
 }

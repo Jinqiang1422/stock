@@ -60,6 +60,7 @@ function breadthPanel(){
   const ticks=['≤−5','−5~−3','−3~−1','−1~0','平盘','0~1','1~3','3~5','≥5'];
   return `<div class="overview-head"><h2>涨跌分布 <small>${liveBins?liveLabel:db.date.slice(5)+' 收盘'} · ${total.toLocaleString("zh-CN")} 只</small></h2><a href="#pulse" class="link">市场观察 ${ico('arrow',14)}</a></div>
       ${total?`<div class="breadth-line"><span class="down">下跌 <b>${down}</b></span><span>平盘 ${bins[4]}</span><span class="up">上涨 <b>${up}</b></span></div>
+      <div class="muted">有成交股票上涨占比 ${fix(100*up/total)}%${!liveBins&&Number.isFinite(db.strategy.breadth)&&db.strategy.total?' · 策略按全样本 '+db.strategy.total.toLocaleString('zh-CN')+' 只计算，上涨占比 '+fix(db.strategy.breadth)+'%':''}</div>
       <div class="breadth-ratio" aria-hidden="true"><i style="flex:${down}"></i><i style="flex:${bins[4]}"></i><i style="flex:${up}"></i></div>
       <div class="breadth-bars" role="list" aria-label="有成交的 ${total} 只股票按涨跌幅分组，绝对值达到边界时归入较大档">
         ${bins.map((v,i)=>`<div role="listitem" style="--level:${100*v/max}%" class="${color(i-4)}" title="${ticks[i]}${i===4?'':'%'} · ${v} 只"><strong>${v}</strong><i style="height:${100*v/max}%"></i><small>${ticks[i]}</small></div>`).join('')}

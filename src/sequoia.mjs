@@ -6,7 +6,7 @@ import {createInterface} from 'node:readline';
 import {promisify} from 'node:util';
 import {tradingDay} from './calendar.mjs';
 import {clock,pathTo} from './market.mjs';
-import {readJson,saveJson} from './research.mjs';
+import {readJson,saveJson} from './storage.mjs';
 
 const root=pathTo('data/sequoia');
 const python=pathTo('data/sequoia/venv/'+(process.platform==='win32'?'Scripts/python.exe':'bin/python'));
@@ -30,10 +30,11 @@ async function repairLauncher(){
     {cwd:root,windowsHide:true,timeout:20000});
 }
 
-export async function execute({op,source,fallbacks,cards,lastDay},progress,{launch=spawn,repair=repairLauncher}={}){
+export async function execute({op,source,fallbacks,cards,lastDay,revision},progress,{launch=spawn,repair=repairLauncher}={}){
   const args=['-X','utf8','-u',pathTo('scripts/sequoia.py'),op,source];
   if(op==='scan')args.push('--fallbacks',...fallbacks);
   if(op==='scan'&&lastDay)args.push('--last-day',lastDay);
+  if(op==='scan'&&revision)args.push('--revision',revision);
   if(cards)args.push('--cards');
   const attempt=()=>new Promise((resolve,reject)=>{
     const task=launch(python,args,{cwd:root,windowsHide:true,stdio:['ignore','pipe','pipe'],
@@ -81,7 +82,7 @@ function summary(report){
   return lines.join('\n')+'\n完整名单请查看知势看板。仅供研究。';
 }
 
-export async function createSequoia({dir=root,now=clock,run=execute,installed=()=>existsSync(python),send,preview=false}={}){
+export async function createSequoia({dir=root,now=clock,run=execute,installed=()=>existsSync(python),send,preview=false,market=()=>null}={}){
   const file=dir+'/state.json';
   await mkdir(dir,{recursive:true});
   let state=await readJson(file).catch(e=>{if(e.code==='ENOENT')return {config:defaults};throw e});
@@ -91,9 +92,17 @@ export async function createSequoia({dir=root,now=clock,run=execute,installed=()
   const serial=fn=>{const job=queue.then(fn);queue=job.catch(()=>{});return job};
   async function save(next){await saveJson(file,next);state=next}
   async function finish(job,output){
-    const {report,problem,count,day}=output;
+    const {problem,count,day}=output;
+    let {report}=output;
     const when=now().slice(0,19);
     let note=problem||'';
+    const active=market();
+    const shared=report?.revision||report?.shared&&job.revision;
+    const outdated=job.revision!==active?.revision||shared&&(report.revision!==job.revision||report.day!==active?.date);
+    if(report&&job.op==='scan'&&outdated){
+      note='收盘版本已变化，已保留上次扫描，请重新扫描。';
+      report=null;
+    }
     if(report){
       if(report.groups.some(g=>g.issues))note+=' 部分策略数据异常，请查看对应分组。';
       if(report.groups.some(g=>g.pushFailed))note+=' 飞书卡片未确认送达。';
@@ -116,10 +125,11 @@ export async function createSequoia({dir=root,now=clock,run=execute,installed=()
     // Reserve the scheduled run before any external notification, including on restart.
     if(scheduledDay)await save({...state,attempt:scheduledDay});
     const notify=scheduledDay?state.config.notify:'off';
-    const job=busy={op,source,step:op,started:now().slice(0,19),notify};
+    const revision=op==='scan'?market()?.revision:undefined;
+    const job=busy={op,source,step:op,started:now().slice(0,19),notify,revision};
     failure='';
     const lastDay=scheduledDay?undefined:state.market?.day;
-    Promise.resolve().then(()=>run({op,source,fallbacks:state.config.fallbacks,cards:notify==='cards',lastDay},
+    Promise.resolve().then(()=>run({op,source,fallbacks:state.config.fallbacks,cards:notify==='cards',lastDay,revision},
       step=>{job.step=step})).catch(e=>({problem:e.message})).then(output=>serial(async()=>{
         try{await finish(job,output)}catch{failure='无法保存扫描结果，请检查本机存储'}
         finally{busy=null}

@@ -158,8 +158,12 @@ nav a.unread:before{content:"";position:absolute;right:-6px;top:22%;width:6px;he
 .chart-key>*:before{content:"";width:14px;border-top:2px solid var(--muted)}
 .chart-key b{color:var(--blue)}.chart-key b:before{border-color:currentColor}
 .chart-key .oldCurve:before{border-color:#ae7b36}
-#swingCompare summary{cursor:pointer;padding:10px 0 2px}
-#swingCompare .scroll{margin-top:10px;max-height:380px}
+#capitalReview .stats{padding:14px 0 4px;gap:14px}
+#capitalReview .stats b{font-size:clamp(15px,2.4vw,21px);overflow-wrap:anywhere}
+#capitalReview th,#capitalReview td{padding:12px}
+#capitalReview summary,#swingCompare summary{cursor:pointer;padding:10px 0 2px}
+#capitalReview .scroll,#swingCompare .scroll{margin-top:10px;max-height:380px}
+@media(max-width:720px){#capitalReview .stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
 #swingCompare th{position:sticky;top:0;background:var(--soft)}
 #swingCompare>div.scroll tr:last-child td{color:var(--blue);font-weight:600}
 .chart-key span:last-child:before{border-top:2px dashed var(--down)}

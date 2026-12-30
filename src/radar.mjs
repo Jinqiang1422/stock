@@ -47,13 +47,18 @@ export async function createRadar({storage,market,now=clock,fetchQuotes=quotes,f
   function record(events,id,key,text,time) {
     if (!events.some(item => item.id === id && item.key === key)) events.unshift({id,key,text,time});
   }
+  const version=data=>data.decisionId??data.updated??data.date;
+  let base;
   async function poll() {
+    const revision=version(market());
+    if(base!==revision){baselines.clear();nextNews=0;base=revision}
     const start = now(), day = start.slice(0,10), ids = [...state.ids];
     if (!ids.length) return;
     const events = [...state.events];
     let changed = false;
     if (inSession(start)) {
       const result = await fetchQuotes(ids).catch(() => new Map());
+      if(version(market())!==revision)return;
       const stamp = now();
       lastCheck = stamp.slice(0,19);
       snapshots = {};
@@ -88,6 +93,7 @@ export async function createRadar({storage,market,now=clock,fetchQuotes=quotes,f
           fetchNews(id).catch(() => null),
           baselines.get(id)?.date === data.date ? null : loadBars(stock,data).catch(() => null)
         ]);
+        if(version(market())!==version(data))return;
         if (bars?.length >= 20) {
           const sum19 = bars.slice(-19).reduce((total,b) => total+b[2],0);
           baselines.set(id,{date:data.date,close:stock.close,sum19,ma20:(sum19+bars.at(-20)[2])/20});
@@ -97,6 +103,7 @@ export async function createRadar({storage,market,now=clock,fetchQuotes=quotes,f
       }));
     }
     await serial(async () => {
+      if(version(market())!==version(data)){nextNews=0;return}
       const events = [...state.events], seen = {...state.seen};
       let changed = false;
       for (const [id,news] of results) {

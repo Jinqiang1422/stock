@@ -1,8 +1,50 @@
 """Bind the pinned AIStock4A jobs to one verified, public Zhishi close."""
 import gzip
+from hashlib import sha256
 import json
 from pathlib import Path
+import re
 import sys
+
+
+class ChangedClose(ValueError):
+    pass
+
+
+def _pointed(root, pointer):
+    manifest = json.loads(pointer.read_text(encoding="utf-8"))
+    name = manifest["marketFile"]
+    if not re.fullmatch(r"versions/[0-9a-f]{64}/market\.json", name):
+        raise ChangedClose("收盘路径无效")
+    path = (root / name).resolve()
+    if not path.is_relative_to(root.resolve()):
+        raise ChangedClose("收盘路径无效")
+    raw = path.read_bytes()
+    if name != f"versions/{sha256(raw).hexdigest()}/market.json":
+        raise ChangedClose("收盘内容校验失败")
+    data = json.loads(raw)
+    if any(not manifest[k] or data[k] != manifest[k] for k in ("revision", "decisionId", "date")):
+        raise ChangedClose("收盘清单与快照不符")
+    return data
+
+
+def active_close(root, expected=None):
+    """Match the dashboard's recovery order. A revision mismatch never selects an older file."""
+    current, previous = root / "active.json", root / "previous.json"
+    if not current.exists() and not previous.exists():
+        data = json.loads((root / "market.json").read_text(encoding="utf-8"))
+    else:
+        for pointer in (current, previous):
+            try:
+                data = _pointed(root, pointer)
+                break
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+        else:
+            raise ChangedClose("收盘版本校验失败")
+    if expected and (data.get("revision") or data.get("updated")) != expected:
+        raise ChangedClose("收盘快照已变化")
+    return data
 
 
 def align(rows, stock, day):
@@ -59,12 +101,12 @@ def source(base, data, benchmark):
     return SharedSource
 
 
-def main(module, updated):
+def main(module, revision):
     root = Path(__file__).resolve().parents[1] / "data"
     sys.path.insert(0, str(root / "aistock4a" / "upstream" / "backend"))
-    data = json.loads((root / "market.json").read_text(encoding="utf-8"))
-    if not data.get("unified") or data["updated"] != updated:
-        raise ValueError("收盘快照已变化")
+    data = active_close(root, revision)
+    if not data.get("unified"):
+        raise ValueError("收盘尚未核验")
     with gzip.open(root / "replay" / ("benchmark-" + data["date"] + ".gz"), "rt", encoding="utf-8") as f:
         benchmark = json.load(f)
     if benchmark[-1]["date"] != data["date"] or benchmark[-1]["close"] != data["plan"]["close"]:
@@ -74,7 +116,7 @@ def main(module, updated):
     if module == "jobs.fetch_members":
         from jobs import fetch_members
         fetch_members.TencentSource = provider
-        sys.argv = [sys.argv[0], "--all"]
+        sys.argv = [sys.argv[0], "--all", "--force"]
         fetch_members.main()
     elif module == "jobs.build_focus_pool":
         from jobs import build_focus_pool

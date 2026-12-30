@@ -5,3 +5,9 @@ export function tradingDay(day){
   const d=new Date(day);
   return Number.isFinite(d.getTime()) && d.toISOString().slice(0,10)===day && ![0,6].includes(d.getUTCDay()) && !holidays.has(day);
 }
+
+export const closeReadyAt='15:10';
+export function inSession(now){
+  const t=now.slice(11,16);
+  return tradingDay(now.slice(0,10))&&((t>='09:30'&&t<='11:30')||(t>='13:00'&&t<='15:00'));
+}

@@ -4,10 +4,12 @@ const yoy=n=>Number.isFinite(n)?pct(n):'—';
 const money=n=>Number.isFinite(n)?fix(n/1e8):'—';
 const labelStock=id=>lookup[id]?name(id):esc(id);
 async function api(part,input){
+  const linked=['evidence','ai-screen','research','pulse'].includes(part);
+  if(linked)input={...input,date:db.date,revision:db.revision,decisionId:db.decisionId};
   const r=await fetch('/api/'+part,{method:'POST',headers:{'X-Local':'1','Content-Type':'application/json'},body:JSON.stringify(input)});
   const data=await r.json();
   if(!r.ok)throw Error(data.problem||'暂时无法读取，请稍后重试。');
-  if(data.date&&data.date!==db.date)throw Error('收盘数据已更新，请刷新页面。');
+  if(linked&&(data.revision!==db.revision||data.decisionId!==db.decisionId)||data.date&&data.date!==db.date)throw Error('收盘数据已更新，请刷新页面。');
   return data;
 }
 function study(id){

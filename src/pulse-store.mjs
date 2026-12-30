@@ -1,21 +1,19 @@
-import {createHash} from 'node:crypto';
+import {digest,readJson,saveJson,stockId as symbol} from './storage.mjs';
 import {revision} from './snapshots.mjs';
 import {readReplay,valuations,sessions} from './history.mjs';
-import {periods,readJson,saveJson} from './research.mjs';
+import {periods,accountKey} from './fundamentals.mjs';
 import {pathTo} from './market.mjs';
 import {crossSection,observe,health,outcome} from './pulse.mjs';
 
 const archivePath=date=>pathTo(`data/pulse-${date}.json`);
 const replay=key=>readReplay(key).catch(()=>null);
 const archive=date=>readJson(archivePath(date)).catch(()=>null);
-const symbol=code=>(code.startsWith('6')?'sh':/^[489]/.test(code)?'bj':'sz')+code;
-function snapshot(data){
+export function pulseArchive(data){
   const picks=data.strategy?.problem||data.plan?.incomplete?null:data.picks;
-  return {date:data.date,picks,quotes:Object.fromEntries(data.stocks.map(s=>[s.id,[s.close,s.high,s.amount,s.volume]]))};
+  return {date:data.date,revision:data.revision,decisionId:data.decisionId,picks,quotes:Object.fromEntries(data.stocks.map(s=>[s.id,[s.close,s.high,s.amount,s.volume]]))};
 }
 function accountKeys(date){
-  return periods(date).slice(0,4).map(period=>Date.parse(date)-Date.parse(period)>140*86400000
-    ?'accounts-'+period:'accounts-'+period+'-'+date);
+  return periods(date).slice(0,4).map(period=>accountKey(period,date));
 }
 async function accounts(date){
   const result=new Map();
@@ -36,9 +34,7 @@ function priceRows(values,snap){
     return {id,name:v.SECURITY_NAME_ABBR,sector:v.BOARD_NAME,close,pct:v.CHANGE_RATE,high,amount,volume};
   });
 }
-async function collect(data,test){
-  const current=snapshot(data);
-  await saveJson(archivePath(data.date),current).catch(e=>console.warn('量价快照留存失败',e.message));
+async function collect(data,test,current){
   const calendar=await replay('benchmark-'+data.date);
   const tail=calendar?.slice(-22)||[];
   const dates=tail.at(-1)?.date===data.date&&tail.every((d,i)=>!i||d.date>tail[i-1].date)
@@ -54,13 +50,12 @@ async function collect(data,test){
   // A missing historical file becoming available also invalidates the result.
   const values=new Set([...dates,...signals.map(s=>s.next.date)]);
   const files=[
-    ...['pulse','pulse-store','research','history'].map(name=>pathTo('src/'+name+'.mjs')),
+    ...['pulse','pulse-store','fundamentals','storage','history'].map(name=>pathTo('src/'+name+'.mjs')),
     ...dates.filter(day=>day!==data.date).map(archivePath),
     ...[...values].map(day=>pathTo('data/replay/values-'+day+'.gz')),
     ...accountKeys(data.date).map(key=>pathTo('data/replay/'+key+'.gz'))
   ];
-  const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
-  const source=digest([data.date,data.stocks,current.picks,data.strategy?.policy?.events,dates,test]);
+  const source=digest([data.decisionId??[data.date,data.stocks],current.picks,data.strategy?.policy?.events,dates,test]);
   const signature=async()=>digest([source,await revision(files,true)]);
   const file=pathTo('data/pulse-cache.json');
   const [key,cached]=await Promise.all([signature().catch(()=>null),readJson(file).catch(()=>null)]);
@@ -98,7 +93,8 @@ async function collect(data,test){
   }
   const financial=days.length>=10?await accounts(data.date):new Map();
   const result={...observe(days,financial,data.strategy?.policy?.events),health:health(test,signalReturns)};
-  if(key&&key===await signature().catch(()=>null)){
+  if(key){
+    if(key!==await signature())throw Error('历史截面已更新');
     await saveJson(file,{key,digest:digest(result),result}).catch(e=>console.warn('市场观察缓存写入失败',e.message));
   }
   return result;
@@ -108,11 +104,11 @@ async function collect(data,test){
 // missing sessions on explicit request; valuations() reuses validated replay files.
 const pending=new Map();
 const collecting=new WeakMap();
-export function pulseSnapshot(data,test){
+export function pulseSnapshot(data,test,current=pulseArchive(data)){
   const previous=collecting.get(data);
-  const key=JSON.stringify(test);
+  const key=test;
   if(previous&&previous.key===key)return previous.value;
-  const value=collect(data,test).catch(error=>{
+  const value=collect(data,test,current).catch(error=>{
     console.warn('市场观察暂不可用',error.message);
     return {date:data.date,history:0,sectors:[],trend:[],groups:[],health:null};
   }).finally(()=>{if(collecting.get(data)?.value===value)collecting.delete(data)});

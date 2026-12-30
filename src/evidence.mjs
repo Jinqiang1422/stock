@@ -1,8 +1,10 @@
 // Join by market-qualified ticker and closing date. No score, weights or trading instructions.
-export function evidence(date,ids,{stage,sx,flow,updated}){
+export function evidence(date,ids,{stage,sx,flow,updated,revision}){
   const scan=sx?.market,book=flow?.snapshot;
-  const current=stage?.asOf===date&&stage.bench===date;
-  const groups=scan?.day===date&&(!updated||!scan.shared||scan.shared===updated)&&Array.isArray(scan.groups)?scan.groups:[];
+  const stageMatches=!revision||stage?.revision===revision;
+  const scanMatches=revision?scan?.revision===revision:!updated||!scan?.shared||scan.shared===updated;
+  const current=stageMatches&&stage?.asOf===date&&stage.bench===date;
+  const groups=scanMatches&&scan?.day===date&&Array.isArray(scan.groups)?scan.groups:[];
   const usable=groups.filter(g=>!g.issues&&Array.isArray(g.codes));
   const funds=book?.day===date&&book.at?.startsWith(date+'T')&&book.samples>0&&book.tracked?.net&&book.tracked?.inflow;
   const rows={};
@@ -24,7 +26,7 @@ export function evidence(date,ids,{stage,sx,flow,updated}){
       funds:funds?{net:hits('net'),inflow:hits('inflow')}:null
     };
   }
-  return {date,rows,stageDate:stage?.asOf??null,scanDate:scan?.day??null,
+  return {date,rows,stageDate:stageMatches?stage?.asOf??null:null,scanDate:scanMatches?scan?.day??null:null,
     scanPartial:usable.length<groups.length,flowAt:book?.at??null,samples:funds?book.samples:null,
     warning:flow?.warning||''};
 }

@@ -46,3 +46,18 @@ test('unverified and historical triggers never appear as current breakouts',()=>
   assert.equal(row.stage.unverified,false);
   assert.equal(row.stage.phase,'S2');
 });
+test('同一交易日的联合证据必须有同版收盘凭据，独立资金观测不受影响',()=>{
+  const s=sources();
+  s.revision='active';s.updated='new time';s.sx.market.shared='old time';
+  for(const revision of [undefined,'prior']){
+    s.stage.revision=s.sx.market.revision=revision;
+    const r=evidence(date,[id],s);
+    assert.deepEqual(r.rows[id],{stage:null,patterns:null,funds:{inflow:0,net:3}});
+    assert.equal(r.scanDate,null);
+    assert.equal(r.stageDate,null);
+  }
+  s.stage.revision=s.sx.market.revision=s.revision;
+  const row=evidence(date,[id],s).rows[id];
+  assert.deepEqual(row.patterns,['高旗形']);
+  assert.equal(row.stage.signal,'buy');
+});

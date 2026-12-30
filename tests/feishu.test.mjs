@@ -42,3 +42,15 @@ test('暂停时只说明原因，省略买卖方案',()=>{
  assert.match(msg,/暂停开仓。\n趋势偏弱/);
  assert.doesNotMatch(msg,/ATR|跟踪启动价/);
 });
+
+test('超时后同日修订和重新保存同一机器人均不重复发送，保留原决策号',async()=>{
+  const storage=memory();
+  let sends=0;
+  const start=()=>makePush(storage,async()=>{sends++;throw Error('timeout')},now);
+  await (await start())({...d,decisionId:'a'},'enable',input);
+  const push=await start();
+  await push({...d,decisionId:'b'});
+  await push({...d,decisionId:'b'},'enable',input);
+  assert.equal(sends,1);
+  assert.equal((await storage.load()).attemptDecisionId,'a');
+});

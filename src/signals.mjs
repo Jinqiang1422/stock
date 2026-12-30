@@ -1,10 +1,16 @@
 import {following,tradingDay} from './calendar.mjs';
 
+// Only immutable feed batches can share calculations between monitoring and checkpoints.
+const batches=new WeakMap();
 export async function fiveMinuteBars(id){
   const url='https://money.finance.sina.com.cn/quotes_service/api/json_v2.php/CN_MarketData.getKLineData?symbol='+encodeURIComponent(id)+'&scale=5&ma=no&datalen=320';
   const response=await fetch(url,{cache:'no-store',signal:AbortSignal.timeout(6000)});
   if(!response.ok)throw Error('分钟行情暂不可用');
-  return response.json();
+  const rows=await response.json();
+  if(!Array.isArray(rows))throw Error('分钟行情格式异常');
+  rows.forEach(Object.freeze);
+  batches.set(Object.freeze(rows),new Map());
+  return rows;
 }
 
 // Sina labels an in-progress candle with its future close. Never include it.
@@ -35,6 +41,13 @@ function adjacent(a,b){
 export function indicators(rows,slot,lookback=5){
   if(![2,5].includes(lookback))return null;
   if(!slot||!Array.isArray(rows))return null;
+  const batch=batches.get(rows);
+  if(batch?.has(slot))return batch.get(slot)?.[lookback]??null;
+  const result=calculate(rows,slot);
+  batch?.set(slot,result);
+  return result?.[lookback]??null;
+}
+function calculate(rows,slot){
   const bars=rows.map(r=>({time:String(r.day).replace(' ','T'),open:+r.open,close:+r.close,high:+r.high,low:+r.low,volume:+r.volume}))
     .filter(b=>b.time<=slot);
   const last=bars.at(-1);
@@ -50,10 +63,14 @@ export function indicators(rows,slot,lookback=5){
   if(prior.time!==days[4]+'T15:00:00')return null;
   const volumes=days.slice(0,5).map(d=>bars.find(b=>b.time===d+slot.slice(10))?.volume);
   if(volumes.some(v=>!(v>0)))return null;
-  const closes=window.map(b=>b.close),recent=window.slice(-lookback-1,-1);
-  return {slot,lookback,reference:prior.close,close:last.close,volume:last.volume,ratio:last.volume/mean(volumes),
-    ma20:mean(closes.slice(-20)),change:100*(last.close/closes.at(-2)-1),
-    high:Math.max(...recent.map(b=>b.high)),low:Math.min(...recent.map(b=>b.low)),...macd(closes)};
+  const closes=window.map(b=>b.close);
+  const common={slot,reference:prior.close,close:last.close,volume:last.volume,ratio:last.volume/mean(volumes),
+    ma20:mean(closes.slice(-20)),change:100*(last.close/closes.at(-2)-1),...macd(closes)};
+  function range(lookback){
+    const recent=window.slice(-lookback-1,-1);
+    return Object.freeze({...common,lookback,high:Math.max(...recent.map(b=>b.high)),low:Math.min(...recent.map(b=>b.low))});
+  }
+  return {2:range(2),5:range(5)};
 }
 
 export const labels={sell:'卖出',hold:'持有',add:'继续买入'};

@@ -1,8 +1,8 @@
 import {setTimeout as pause} from 'node:timers/promises';
 import {clock,pathTo} from './market.mjs';
 import {inSession,quotes} from './monitor.mjs';
-import {tradingDay} from './calendar.mjs';
-import {readJson,saveJson} from './research.mjs';
+import {tradingDay,closeReadyAt} from './calendar.mjs';
+import {readJson,saveJson} from './storage.mjs';
 
 const cache=pathTo('data/intraday-flow.json');
 const closeCache=pathTo('data/closing-flow.json');
@@ -196,7 +196,7 @@ function rankFlows({ids,rows},now,previous,closes){
     ...(closes?{closing:true}:{samples:(prior?.samples??0)+1})};
 }
 
-export async function createFlowMonitor({stocks,universeDate=()=>null,now=clock,fetchData=fetchFlows,load=()=>readJson(cache),save=s=>saveJson(cache,s),
+export async function createFlowMonitor({stocks,universeDate=()=>null,universeRevision=()=>undefined,now=clock,fetchData=fetchFlows,load=()=>readJson(cache),save=s=>saveJson(cache,s),
   loadClose=()=>readJson(closeCache),saveClose=s=>saveJson(closeCache,s)}){
   let snapshot=await load().catch(()=>null),busy=false,attempt='',warning='';
   let tape=null,closing=await loadClose().catch(()=>null),closeBusy=false,retryAt=0;
@@ -207,13 +207,13 @@ export async function createFlowMonitor({stocks,universeDate=()=>null,now=clock,
     if(busy||!inSession(start)||attempt===minute||snapshot?.at.slice(0,16)===minute)return;
     busy=true;attempt=minute;
     try{
-      const date=universeDate();
+      const date=universeDate(),version=universeRevision();
       const result=await fetchData(stocks());
       const end=now();
-      if(!inSession(end)||end.slice(0,10)!==start.slice(0,10))return;
+      if(version!==universeRevision()||date!==universeDate()||!inSession(end)||end.slice(0,10)!==start.slice(0,10))return;
       const prices=priceTape(result,end,tape);
-      if(prices)tape={...prices,universeDate:date};
-      snapshot={...flowSnapshot(result,end,snapshot),universeDate:date};
+      if(prices)tape={...prices,universeDate:date,universeRevision:version};
+      snapshot={...flowSnapshot(result,end,snapshot),universeDate:date,universeRevision:version};
       warning='';
       await save(snapshot).catch(()=>{warning='本轮数据未能保存到本机，重启后可能丢失。'});
     }catch{warning='本轮行情缺失或延迟，等待下次采集。'}
@@ -223,21 +223,21 @@ export async function createFlowMonitor({stocks,universeDate=()=>null,now=clock,
     const time=now(),active=inSession(time),day=time.slice(0,10);
     const current=snapshot?.day===day?snapshot:null;
     const late=active&&current&&!fresh(current.at,time);
-    const close=!current&&closing?.day===day?closing:null;
+    const close=!current&&closing?.day===day&&closing.revision===universeRevision()?closing:null;
     return {active,day,snapshot:current,close,warning:attempt.startsWith(day)&&warning?warning:late?'数据已延迟，显示最近一次采集。':''};
   }
   // Never synthesize intraday observations when the service was offline.
   async function afterClose(data){
     const stamp=now(),day=stamp.slice(0,10);
-    if(closeBusy||!tradingDay(day)||data.date!==day||stamp.slice(11,16)<'15:10'||
-      snapshot?.day===day||closing?.day===day||Date.parse(stamp)<retryAt)return;
+    if(closeBusy||!tradingDay(day)||data.date!==day||stamp.slice(11,16)<closeReadyAt||
+      snapshot?.day===day||(closing?.day===day&&closing.revision===universeRevision())||Date.parse(stamp)<retryAt)return;
     closeBusy=true;
     retryAt=Date.parse(stamp)+300000;
     try{
       const prices=new Map([...data.indices,...data.stocks.filter(s=>s.volume>0)].map(s=>[secid(s.id),s]));
       const result=await fetchData(data.stocks),end=now();
-      if(end.slice(0,10)!==day||universeDate()!==day)return;
-      closing=rankFlows(result,end,null,prices);
+      if(end.slice(0,10)!==day||universeDate()!==day||universeRevision()!==data.revision)return;
+      closing={...rankFlows(result,end,null,prices),revision:data.revision};
       await saveClose(closing);
     }finally{closeBusy=false}
   }

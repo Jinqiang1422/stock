@@ -2,9 +2,8 @@ import {Worker, workerData, parentPort, isMainThread} from 'node:worker_threads'
 import {readReplay, sessions, valuations} from './history.mjs';
 import {shortlistForDate, loadReports, reportKeys} from './strategy.mjs';
 import {pathTo} from './market.mjs';
-import {readJson,saveJson} from './research.mjs';
+import {readJson,saveJson,digest} from './storage.mjs';
 import {revision} from './snapshots.mjs';
-import {createHash} from 'node:crypto';
 
 const horizon=5, lag=horizon+1, training=120, validation=60, lookback=20;
 const historySize=lookback-1+training+lag-1+validation+lag;
@@ -249,13 +248,12 @@ export function observation(snapshot,{rows,model,validation}){
       excluded:comparable?[...stable.rejected.filter(s=>selected.has(s.id)),...removed]:[]}};
 }
 
-const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const fitFile=pathTo('data/ai-fit.json');
 async function signature(date,calendar,version){
   const keys=['benchmark-'+date,...calendar.slice(59).filter(d=>!version||d.date!==date).map(d=>'values-'+d.date),
     ...reportKeys(calendar[lookback-1].date,date).map(r=>r.key)];
   const files=[...keys.map(k=>pathTo('data/replay/'+k+'.gz')),
-    ...['ai-screen','strategy','research','history'].map(name=>pathTo('src/'+name+'.mjs'))];
+    ...['ai-screen','strategy','fundamentals','history','model','rules','risk','storage'].map(name=>pathTo('src/'+name+'.mjs'))];
   return digest([date,version,calendar,await revision(files)]);
 }
 
@@ -285,7 +283,7 @@ if(!isMainThread&&workerData?.aiScreen){
 }
 let cached;
 async function loadFit(snapshot,fill){
-  const {date}=snapshot,version=snapshot.unified?snapshot.updated:null;
+  const {date}=snapshot,version=snapshot.unified?(snapshot.revision??snapshot.updated):null;
   if(!fill&&cached?.date===date){
     const {key,calendar,result}=cached;
     const current=await signature(date,calendar,version).catch(()=>null);

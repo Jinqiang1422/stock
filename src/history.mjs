@@ -1,9 +1,10 @@
-import { mkdir, readFile, rename, writeFile, rm } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import {mkdir,readFile} from 'node:fs/promises';
+import {atomicWrite} from './storage.mjs';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { pathTo, json } from './market.mjs';
-import {table, fields, financial} from './research.mjs';
+import {table, fields, financial} from './fundamentals.mjs';
 
+export const barKey=(id,end)=>(id.startsWith('bj')?'beijing':'raw')+'-'+end+'-'+id;
 const root = pathTo('data/replay');
 export async function readReplay(key) {
   return JSON.parse(gunzipSync(await readFile(`${root}/${key}.gz`)));
@@ -19,11 +20,7 @@ async function readOrSave(key, load) {
   catch (error) { if (error.code !== 'ENOENT') throw error; }
   const result = await load();
   await mkdir(root, {recursive:true});
-  const temp = `${file}.${randomUUID()}.tmp`;
-  try {
-    await writeFile(temp, gzipSync(JSON.stringify(result), {level:2}));
-    await rename(temp, file);
-  } finally { await rm(temp, {force:true}); }
+  await atomicWrite(file,gzipSync(JSON.stringify(result),{level:2}));
   return result;
 }
 
@@ -35,7 +32,9 @@ export async function sessions(end, count, persist=true, full=false) {
     return available;
   };
   const result=persist ? await cached('benchmark-'+end,load) : await load();
-  if (result.length<count) throw Error('沪深300历史交易日不足');
+  if(!Array.isArray(result)||result.length<count||result.at(-1)?.date!==end||
+    result.some((d,i)=>!Number.isFinite(d.close)||d.close<=0||i&&result[i-1].date>=d.date))
+    throw Error('沪深300历史交易日不足或截止日不符');
   return full ? result : result.slice(-count);
 }
 

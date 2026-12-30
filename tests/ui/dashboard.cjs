@@ -39,12 +39,35 @@ const screenshots=resolve(root,'data/screenshots');
     await p.locator('.equity svg').waitFor();
     const backtest=require('../../data/backtest.json');
     if(backtest.comparison){
+      const capital=p.locator('#capitalReview');
+      assert.equal(await capital.count(),1);
+      assert.match(await capital.innerText(),/金额盈利因子/);
+      await capital.locator('summary').first().click();
+      assert.match(await capital.innerText(),/贡献（百分点）/);
+      const executed=backtest.decisions.reduce((sum,d)=>sum+d.orders.length,0)-backtest.pending;
+      assert.ok((await capital.innerText()).includes('进入执行日 '+executed+' 笔'));
+      assert.equal(await capital.locator('tbody tr').count(),backtest.comparison.environments.length);
+      const amounts=p.locator('.trade-log').filter({hasText:'已平仓明细'}).locator('tbody tr td:last-child');
+      assert.equal(await amounts.count(),backtest.trades.length);
+      for(const [i,t] of backtest.trades.slice().reverse().entries()){
+        const actual=Number((await amounts.nth(i).innerText()).replaceAll(',',''));
+        assert.ok(Math.abs(actual-t.fill*t.quantity*t.net/100)<0.005001);
+      }
+      assert.doesNotMatch(await capital.innerText(),/NaN|undefined/);
       const panel=p.locator('#swingCompare');
       assert.match(await panel.innerText(),/完整新版/);
       assert.equal(await panel.locator(':scope > .scroll tbody tr').count(),4);
       await panel.locator('summary').first().click();
       assert.match(await panel.innerText(),/盈利因子/);
       assert.match(await panel.innerText(),/往返扣 0.50/);
+      if(await p.evaluate(()=>Boolean(db.backtest.comparison.research))){
+        const research=panel.locator('#researchCompare');
+        await research.locator('summary').click();
+        assert.match(await research.innerText(),/研究方案未启用/);
+        assert.equal(await research.locator('tbody tr').count(),3);
+        assert.match(await research.innerText(),/仅改综合分排序/);
+        assert.match(await research.innerText(),/仅降低仓位上限至 15%/);
+      }
       await panel.locator('summary').last().click();
       assert.equal(await panel.locator('details').last().locator('tbody').last().locator('tr').count(),backtest.comparison.originalTrades.length);
       assert.doesNotMatch(await panel.innerText(),/NaN|undefined/);
@@ -92,8 +115,9 @@ const screenshots=resolve(root,'data/screenshots');
   assert.equal(await p.locator('h1').innerText(),'历史精选');
   // Exercise a valid signal even when the local strategy is currently in cash.
   await p.route('**/api/evidence',route=>{
-    const {ids}=route.request().postDataJSON();
-    return route.fulfill({json:{rows:Object.fromEntries(ids.map(id=>[id,{stage:null,patterns:[],funds:null}]))}});
+    const {ids,revision,decisionId}=route.request().postDataJSON();
+    assert.ok(revision&&decisionId);
+    return route.fulfill({json:{revision,decisionId,rows:Object.fromEntries(ids.map(id=>[id,{stage:null,patterns:[],funds:null}]))}});
   });
   await p.route('**/api/research',r=>r.fulfill({status:503,json:{problem:'测试隔离'}}));
   await p.clock.setFixedTime(new Date(closeDay+'T22:00:00+08:00'));

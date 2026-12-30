@@ -1,5 +1,5 @@
 import {createHmac} from 'node:crypto';
-import {following} from './calendar.mjs';
+import {following,closeReadyAt,tradingDay} from './calendar.mjs';
 export function validConfig({hook,secret}){
   return typeof hook==='string'&&/^https:\/\/open\.feishu\.cn\/open-apis\/bot\/v2\/hook\/[a-zA-Z0-9_-]{16,128}$/.test(hook)&&typeof secret==='string'&&/^[!-~]{0,256}$/.test(secret);
 }
@@ -29,7 +29,7 @@ export function payload(text,secret,now=Date.now()){
   return body;
 }
 export function due(d,now){
-  return !d.strategy?.problem && !d.plan?.incomplete && d.date===now.slice(0,10)&&now.slice(11,16)>='15:10'&&![0,6].includes(new Date(d.date).getUTCDay())&&d.indices.length===4&&d.indices.every(i=>i.date===d.date&&i.time>='1500')&&d.picks.every(id=>d.history[id]?.at(-1)?.[0]===d.date&&d.analysis[id]?.eligible);
+  return !d.strategy?.problem && !d.plan?.incomplete && d.date===now.slice(0,10)&&now.slice(11,16)>=closeReadyAt&&tradingDay(d.date)&&d.indices.length===4&&d.indices.every(i=>i.date===d.date&&i.time>='1500')&&d.picks.every(id=>d.history[id]?.at(-1)?.[0]===d.date&&d.analysis[id]?.eligible);
 }
 export async function sendTo(config,text,transport=fetch){
   if(!validConfig(config))throw Error('无效的群机器人地址');

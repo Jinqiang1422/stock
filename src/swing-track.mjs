@@ -1,7 +1,7 @@
 import {entry,rules,swingExit,swingLevels} from './model.mjs';
 import {pathTo} from './market.mjs';
 import {readReplay} from './history.mjs';
-import {readJson,saveJson} from './research.mjs';
+import {readJson} from './storage.mjs';
 
 // Track each published signal independently of the user's trades. Rebuild from
 // the previous close so a refresh cannot age positions or duplicate a signal.
@@ -49,6 +49,5 @@ export async function swingTrack(data){
   });
   if(prior.date!==previous)throw Error('跟踪日期不连续');
   const next=trackClose(data,prior);
-  await saveJson(file(data.date),next);
-  return {rows:next.rows,gap:!!prior.gap};
+  return {archive:{...next,revision:data.revision,decisionId:data.decisionId},rows:next.rows,gap:!!prior.gap};
 }

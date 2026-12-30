@@ -1,6 +1,8 @@
-import { periods } from './research.mjs';
-import {rank} from './model.mjs';
-import { accounts, cached, sessions, valuations, download } from './history.mjs';
+import {periods,accountKey} from './fundamentals.mjs';
+import {stockId} from './storage.mjs';
+import {closeReadyAt} from './calendar.mjs';
+import {rank,prepareRanking} from './model.mjs';
+import { accounts, cached, sessions, valuations, download, barKey } from './history.mjs';
 import {policyArchive,policyTiming,policyStudy} from './policy.mjs';
 import { json } from './market.mjs';
 
@@ -25,7 +27,7 @@ export function regime(benchmark, breadth) {
 export function reportKeys(start,end){
   const earliest=periods(start)[2];
   return periods(end).filter(day=>day>=earliest).map(period=>({period,
-    key:Date.parse(end)-Date.parse(period)>140*86400000 ? 'accounts-'+period : 'accounts-'+period+'-'+end}));
+    key:accountKey(period,end)}));
 }
 export async function loadReports(start, end, persist=true, read=cached) {
   const reports = new Map();
@@ -62,15 +64,17 @@ function sectorSnapshot(date,values){
 
 // Start from that session's entire listed universe. No present-day membership or later reports.
 export function shortlistForDate(date, values, reports, benchmark) {
+  return shortlist(date,sectorSnapshot(date,values),reports,benchmark);
+}
+function shortlist(date,{market,sectors,advances},reports,benchmark) {
   if (benchmark.length<60 || benchmark.some(x=>!Number.isFinite(x)||x<=0)) throw Error('缺少基准日线');
-  const {market,sectors,advances}=sectorSnapshot(date,values);
   const risk=regime(benchmark,100*advances/market.length);
   const candidates=[];
   let quality=0, covered=0;
   const oldest=new Date(Date.parse(date)-230*86400000).toISOString().slice(0,10);
   for (const row of market) {
     const {SECURITY_CODE:code,SECURITY_NAME_ABBR:name,BOARD_NAME:sector,PE_TTM:pe,CLOSE_PRICE:close,CHANGE_RATE:pct}=row;
-    const id=(code.startsWith('6')?'sh':/^[489]/.test(code)?'bj':'sz')+code;
+    const id=stockId(code);
     // Date-only disclosures are usable from the following day, even when posted after close.
     const f=reports.get(code)?.find(item=>item.disclosed && item.disclosed<date && item.period<date);
     if (!f || f.period<oldest) continue;
@@ -136,7 +140,10 @@ export async function plans(end, count, persist=true, section) {
   for (let i=59;i<days.length;i++) {
     const {date,close}=days[i];
     const values=date===end&&section?section:await valuations(date,persist);
-    const plan=shortlistForDate(date,values,reports,days.slice(i-59,i+1).map(day=>day.close));
+    const overview=sectorSnapshot(date,values);
+    sectors.set(date,overview.sectors);
+    sectors.delete(days[i-5].date);
+    const plan=shortlist(date,overview,reports,days.slice(i-59,i+1).map(day=>day.close));
     plan.risk=policyTiming(plan.risk,days.slice(i-59,i+1),archive,count===1);
     try{
       plan.risk=await swingRisk(plan,days.slice(i-4,i).map(d=>d.date),readSectors);
@@ -177,13 +184,12 @@ export async function candles(id,end,persist=true) {
     if (!rows.length || rows.some((r,i)=>(i && rows[i-1][0]>=r[0]) || !r.slice(1,6).every(Number.isFinite) || !(r[4]>0 && r[3]>=Math.max(r[1],r[2]) && r[4]<=Math.min(r[1],r[2])))) throw Error('原始日线校验失败 '+id);
     return rows;
   };
-  const key=id.startsWith('bj')?'beijing':'raw';
-  return persist ? cached(`${key}-${end}-${id}`,load) : load();
+  return persist ? cached(barKey(id,end),load) : load();
 }
 
 
 export function noticeStatus(items,date) {
-  const cutoff=`${date} 15:10:00`;
+  const cutoff=`${date} ${closeReadyAt}:00`;
   const start=new Date(Date.parse(date)-14*86400000).toISOString().slice(0,10);
   for (const item of items) {
     const stamp=item.display_time?.slice(0,19);
@@ -206,7 +212,7 @@ async function checkNotices(id,date,persist) {
   return noticeStatus(items,date);
 }
 
-export async function evaluateDay(plan,series,{persist=true,strict=true,includeRanking=false}={}) {
+export async function evaluateDay(plan,series,{persist=true,strict=true,includeRanking=false,retainHistory=true}={}) {
   const history={},notices={};
   let incomplete=false;
   let missing=0,ranking={analysis:{},ranked:[]};
@@ -219,13 +225,14 @@ export async function evaluateDay(plan,series,{persist=true,strict=true,includeR
       }
       history[id]=rows;
     }
-    ranking=rank(plan,history);
+    ranking=retainHistory?prepareRanking(plan,history):rank(plan,history);
     for (const id of ranking.ranked) {
       try { notices[id]=await checkNotices(id,plan.date,persist); }
       catch (err) { incomplete=true; if (strict) throw Error(`${plan.date} ${id} ${err.message}`); }
     }
   }
-  const result={plan:{...plan,notices,missing,incomplete,version:3},history};
+  const result={plan:{...plan,notices,missing,incomplete,version:3}};
+  if(retainHistory)result.history=history;
   if(includeRanking)result.ranking=ranking;
   return result;
 }

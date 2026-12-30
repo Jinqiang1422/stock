@@ -11,7 +11,7 @@ const root=resolve(__dirname,'../..');
     const errors=[];page.on('pageerror',err=>errors.push(err.message));
     const url=process.env.PORT?`http://127.0.0.1:${process.env.PORT}/`:pathToFileURL(resolve(root,'index.html')).href;
     // The rank card uses the snapshot; do not request external candle data in the UI test.
-    await page.route('**/api/stock/*',r=>r.fulfill({json:{}}));
+    await page.route('**/api/bars/*',r=>r.fulfill({json:{}}));
     await page.goto(url);
     await page.locator('.ps-brief').click();
     await page.locator('#psHealth').waitFor();

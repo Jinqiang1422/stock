@@ -1,6 +1,5 @@
-import {levels,holdingDays} from './monitor.mjs';
-
-export const rules = {holding:holdingDays, fee:0.15, minScore:65, minSamples:5, maxPicks:3};
+import {levels,rules} from './rules.mjs';
+export {rules};
 export const swing=Object.freeze({atrMultiple:2,maxLoss:5,activate:10,trail:4});
 const mean = values => values.reduce((sum,x)=>sum+x,0)/values.length;
 const clip = n => Math.max(0,Math.min(100,Math.round(n)));
@@ -112,6 +111,9 @@ export function simulate(bars,i) {
   }
   return {date:bar[0],fill,reason:'open'};
 }
+export function currentSignal(bars) {
+  return bars?.length>=30 ? signal(bars,bars.length-1) : null;
+}
 export function analyse(bars,current) {
   if (!bars || bars.length<30) return null;
   const last=bars.length-1;
@@ -176,14 +178,39 @@ export function selectPicks(plan,{analysis,ranked,original},robust=false,legacy=
   return picks;
 }
 
+// A live screen owns an immutable history. Backtests consume rank() directly.
+// Notices and position sizes do not affect ranking, only selection.
+const prepared=new WeakMap();
+const rankingKey=plan=>JSON.stringify([plan.date,plan.pool,plan.risk.cap>0||plan.risk.originalCap>0]);
+export function prepareRanking(plan,history) {
+  for(const [id,rows] of Object.entries(history)){
+    history[id]=Object.freeze(rows.map(row=>Object.freeze(row.slice())));
+  }
+  Object.freeze(history);
+  const ranking=rank(plan,history);
+  for(const stats of Object.values(ranking.analysis)){
+    for(const trade of stats.trades)Object.freeze(trade);
+    Object.freeze(stats.trades);
+    if(stats.factors)Object.freeze(stats.factors);
+    Object.freeze(stats);
+  }
+  Object.freeze(ranking.analysis);
+  Object.freeze(ranking.ranked);
+  Object.freeze(ranking.original);
+  prepared.set(history,{key:rankingKey(plan),ranking});
+  return Object.freeze(ranking);
+}
+
 export function report(data) {
   const plan=data.plan;
   if (!plan || plan.date!==data.date) return {...data,picks:[],analysis:{},strategy:{problem:'等待核验当日基准、财报、行业和公告',cap:0}};
-  const ranking=rank(plan,data.history),{analysis,ranked}=ranking;
+  const saved=prepared.get(data.history);
+  const ranking=saved&&saved.key===rankingKey(plan)?saved.ranking:rank(plan,data.history);
+  const analysis={...ranking.analysis},ranked=ranking.ranked;
   const picks=selectPicks(plan,ranking);
   for(const id of picks){
     const a=analysis[id];
-    Object.assign(a,swingLevels(a.buy,a.atr),{eligible:true,weight:plan.risk.cap/rules.maxPicks});
+    analysis[id]={...a,...swingLevels(a.buy,a.atr),eligible:true,weight:plan.risk.cap/rules.maxPicks};
   }
   const strategy={...plan.risk,swing,originalPicks:selectPicks(plan,ranking,false,true),
     total:plan.total,covered:plan.covered,quality:plan.quality,sectorPass:plan.sectorPass,

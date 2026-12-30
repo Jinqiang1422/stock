@@ -1,17 +1,18 @@
-import {pathTo,clock} from './src/market.mjs';
+import {clock} from './src/market.mjs';
 import {report} from './src/model.mjs';
 import {buildText} from './src/notify.mjs';
 import {following} from './src/calendar.mjs';
 import { backtest } from './src/backtest.mjs';
 import { parseArgs } from 'node:util';
-import { readJson, research } from './src/research.mjs';
+import {readMarket} from './src/publication.mjs';
+import { research } from './src/research.mjs';
 
 
 const {values,positionals} = parseArgs({allowPositionals:true,options:{
   end:{type:'string'}, days:{type:'string',default:'81'}
 }});
 const [action,symbol] = positionals;
-const market = action==='backtest' && values.end ? null : await readJson(pathTo('data/market.json'));
+const market = action==='backtest' && values.end ? null : await readMarket();
 const print = data => console.log(JSON.stringify(data,null,2));
 try {
   if (action === 'backtest') {
@@ -30,7 +31,7 @@ try {
     const result=await response.json();
     if (!response.ok) throw Error(result.problem||'请先启动新版看板');
     print(result);
-  } else if(!action){
+  } else if(!action||action==='screen'){
     const data=report(market);
     const target=following(data.date).toISOString().slice(0,10);
     console.log(clock()>=target+'T15:00'?data.date+' 收盘数据已过期，请更新看板。':buildText(data));

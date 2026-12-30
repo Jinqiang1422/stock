@@ -1,3 +1,4 @@
+import {closeReadyAt} from './calendar.mjs';
 import {cached} from './history.mjs';
 
 const shanghai='https://www.sse.com.cn/aboutus/mediacenter/hotandd/';
@@ -115,7 +116,7 @@ export async function policyArchive(days,persist=true){
 
 // A date without a publication time first becomes actionable at the next trading close.
 function available(item,date){
-  return item.date<date || (item.date===date&&item.time&&item.time<='15:10:00');
+  return item.date<date || (item.date===date&&item.time&&item.time<=closeReadyAt+':00');
 }
 
 export function policyTiming(risk,days,archive,preview=false){

@@ -1,6 +1,7 @@
 import {spawn} from 'node:child_process';
 import {validConfig,buildText,due,sendTo} from './notify.mjs';
-import {readFile,writeFile,rename,unlink} from 'node:fs/promises';
+import {atomicWrite} from './storage.mjs';
+import {readFile,unlink} from 'node:fs/promises';
 import {join} from 'node:path';
 import {clock,pathTo} from './market.mjs';
 export * from './notify.mjs';
@@ -28,7 +29,7 @@ export function encryptedStore(file){
   async save(value){
     if(value===null){await unlink(file).catch(e=>{if(e.code!=='ENOENT')throw e});return}
     const encrypted=await protect(JSON.stringify(value));
-    await writeFile(file+'.tmp',encrypted);await rename(file+'.tmp',file);
+    await atomicWrite(file,encrypted);
   }
 };
 }
@@ -51,15 +52,15 @@ export async function makePush(storage=vault,send=sendTo,time=clock){
     if(op==='enable'){
       if(!validConfig(input))return {...status(d),problem:'请填写正确的飞书自定义机器人 Webhook 和签名密钥。'};
       const same=state?.hook===input.hook;
-      await save({hook:input.hook,secret:input.secret,lastSent:same?state.lastSent:''});
+      await save({...(same?state:{lastSent:''}),hook:input.hook,secret:input.secret});
     }
     if(!state||!due(d,time())||state.lastSent===d.date||op==='status')return status(d);
-    if(state.attempt===d.date && op!=='retry' && op!=='enable')return status(d);
-    await save({...state,attempt:d.date,error:'未确认送达。请先查看飞书群，再决定是否重试。'});
+    if(state.attempt===d.date && op!=='retry')return status(d);
+    await save({...state,attempt:d.date,attemptDecisionId:d.decisionId,error:'未确认送达。请先查看飞书群，再决定是否重试。'});
     let error;
     try{error=await send(state,buildText(d))}catch{return status(d)}
     if(error){await save({...state,error});return status(d)}
-    await save({...state,lastSent:d.date,error:''});return status(d);
+    await save({...state,lastSent:d.date,lastDecisionId:d.decisionId,error:''});return status(d);
   }
   return (d,op='auto',input={})=>{
     const job=queue.then(()=>action(d,op,input));queue=job.catch(()=>{});return job;

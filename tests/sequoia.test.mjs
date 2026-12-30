@@ -147,3 +147,26 @@ test('scheduled card routing skips holidays, weekends and early scans',async t=>
   await s.tick();await done(s);
   assert.equal(calls[0].cards,true);
 });
+test('盘后修订发生在扫描中时保留上次报告，禁发过期摘要，重启不重复推送',async t=>{
+  const {opts,sent}=await fixture(t);
+  let revision='prior',release;
+  const jobs=[];
+  const s=await createSequoia({...opts,market:()=>({date:day,revision}),run:async job=>{
+    jobs.push(job);
+    if(jobs.length>1)await new Promise(resolve=>{release=resolve});
+    return {report:{...result.report,revision:job.revision,shared:'time'}};
+  }});
+  await s.request({op:'configure',...config});
+  await s.request({op:'scan'});await done(s);
+  revision='second';
+  await s.tick();
+  revision='third';
+  release();
+  const st=await done(s);
+  assert.equal(sent.length,0);
+  assert.equal(jobs[1].revision,'second');
+  assert.equal(st.market.revision,'prior');
+  assert.match(st.last.note,/版本/);
+  await (await createSequoia(opts)).tick();
+  assert.equal(sent.length,0);
+});

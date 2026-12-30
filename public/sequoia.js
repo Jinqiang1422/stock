@@ -39,6 +39,7 @@ function sequoiaPage(){
     const {market:m,notice:n,config:c,labels}=state;
     const locked=state.preview||state.busy||!state.installed?'disabled':'';
     const separate=m&&n?.marketDay===null;
+    const sameClose=m&&m.day===db.date&&(!db.revision||m.revision===db.revision);
     const groups=[...(m?.groups||[]),...(n?.group?[n.group]:[])];
     const byCode=new Map();
     for(const g of groups)for(const symbol of g.codes){
@@ -67,6 +68,7 @@ function sequoiaPage(){
       <p>主备库分别维护，首次使用每个源时先回填。回填可能耗时较长，可切换页面。同步不会重算名单。</p></fieldset></details></section>
       ${m?.shared?`<p class="sxInfo">按知势收盘量价计算，历史截至前一交易日。未纳入 ${m.excluded?.length||0} 只有成交但历史或复权衔接未通过的股票。</p>`:''}
       ${m&&m.day!==db.date?`<p class="warning">形态名单取自 ${esc(m.day)}，看板快照为 ${esc(db.date)}。日期不同，收盘价和涨跌幅列留空。</p>`:''}
+      ${m?.day===db.date&&!sameClose?'<p class="warning">扫描结果与本次收盘版本未匹配，仅展示原名单。收盘价和涨跌幅留空，暂不计入联合判断。</p>':''}
       ${separate?'<p class="warning">本轮未取得目标日行情。新公告仅在定向增发中展示，不计入形态重叠。</p>':''}
       <section class="surface list"><div class="sxTabs">${tabs.map(([k,label,list])=>`<button data-sx="${k}">${label} <b>${groups.find(g=>g.key===k)?.issues?'异常':list?.length??'—'}</b></button>`).join('')}</div>
       <div class="sxRow sxInfo"><span id="sxRule"></span><input type="search" id="sxFilter" placeholder="筛选名称或代码" aria-label="筛选扫描结果"></div>
@@ -84,7 +86,7 @@ function sequoiaPage(){
       }).filter(r=>(r.s+r.title).toLowerCase().includes(filter.trim().toLowerCase()));
       $('#sxRows').innerHTML=rows.length?`<div class="scroll"><table><thead><tr><th>股票</th><th>收盘价</th><th>涨跌幅</th><th>命中条件</th><th>自选</th></tr></thead><tbody>${rows.slice(0,size).map(({id,s,title,stock})=>{
         const onlyNotice=separate&&active==='private_placement';
-        const showQuote=!onlyNotice&&stock&&db.date===m?.day;
+        const showQuote=!onlyNotice&&stock&&sameClose;
         return `<tr><td>${stock?`<button data-action="stock" data-id="${id}">${esc(title)}<small>${s}</small></button>`:esc(title)+' '+s}${stock?liveTag(id):''}</td>
         <td>${showQuote?fix(stock.close):'—'}</td><td class="${showQuote?color(stock.pct):''}">${showQuote?pct(stock.pct):'—'}</td>
         <td>${(onlyNotice?[active]:matches(s)).map(k=>'<span class="sxTag">'+labels[k]+'</span>').join('')}</td><td>${stock?star(id):'—'}</td></tr>`;

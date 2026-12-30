@@ -6,6 +6,7 @@ import {fileURLToPath} from 'node:url';
 // Use Windows' built-in bsdtar. Include only the function and its imports.
 const root=fileURLToPath(new URL('../',import.meta.url));
 const files=[
+  'src/storage.mjs','src/fundamentals.mjs','src/rules.mjs','src/snapshots.mjs',
   'cloud/index.mjs','cloud/watch.mjs','src/calendar.mjs','src/ledger.mjs','src/signals.mjs',
   'src/market.mjs','src/flow.mjs','src/history.mjs','src/risk.mjs','src/research.mjs','src/strategy.mjs','src/policy.mjs','src/model.mjs','src/monitor.mjs','src/notify.mjs'
 ];

@@ -4,7 +4,7 @@ import {readReplay} from './history.mjs';
 // Cache only public cross sections. A status request never downloads data.
 let cached;
 async function marketContext(snapshot,day){
-  const date=snapshot.date,key=date+'/'+day+'/'+snapshot.updated;
+  const date=snapshot.date,key=date+'/'+day+'/'+(snapshot.decisionId??snapshot.updated);
   if(cached?.key===key && cached.until>Date.now())return cached.promise;
   const read=key=>readReplay(key).catch(()=>null);
   const values=async d=>{

@@ -185,15 +185,40 @@ function equityChart(curve){
  <polyline points="${returns}" fill="none" stroke="var(--blue)" stroke-width="2.5"/></svg>
  <div class="line"><span>${curve[0].date}</span><span>${curve.at(-1).date}</span></div></div>`;
 }
+const backtestYuan=new Intl.NumberFormat('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2,signDisplay:'exceptZero'});
+const pnlText=v=>Number.isFinite(v)?backtestYuan.format(v):'—';
+const backtestValue=(v,fmt=pct)=>Number.isFinite(v)?fmt(v):'—';
+const backtestTable=(head,body)=>`<div class="scroll"><table><thead><tr>${head.map(x=>`<th>${x}</th>`).join('')}</tr></thead><tbody>${body.map(row=>`<tr>${row.map(x=>`<td>${x}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+function capitalReview(b){
+ const n=b.comparison?.current;
+ if(!n||!('realizedPnl' in n))return '';
+ const points=v=>backtestValue(v,x=>(x>0?'+':'')+fix(x));
+ const count=v=>backtestValue(v,String);
+ return `<section class="net-check" id="capitalReview"><h3>资金盈亏 · 正式策略模拟</h3>
+ ${metricList([['平仓净盈亏（元）',pnlText(n.realizedPnl)],['金额盈利因子',backtestValue(n.moneyProfitFactor,fix)],['单笔等权均值',backtestValue(n.meanNet)],['委托成交率',backtestValue(n.executionRate,x=>fix(x)+'%')]])}
+ <p>平仓贡献 ${points(n.realizedContribution)} 个百分点，期末浮动贡献 ${points(n.openContribution)} 个百分点。</p>
+ <details><summary class="link">按信号日查看盈亏与委托去向</summary>
+ ${backtestTable(['信号日环境','净盈亏（元）','贡献（百分点）','平仓','盈利','单笔均值','交易日','有精选','委托'],
+   b.comparison.environments.map(g=>[esc(g.tag),pnlText(g.realizedPnl),points(g.realizedContribution),g.closed,g.wins,backtestValue(g.average),g.days,g.signals,g.orders]))}
+ <p>推荐 ${count(n.recommended)} 笔，下单前受限 ${count(n.screenedOut)} 笔，期末待执行 ${count(b.pending)} 笔。进入执行日 ${count(n.executed)} 笔，其中成交 ${count(n.filled)} 笔，资金或起买股数不足 ${count(n.restricted)} 笔，其他未成交 ${count(b.unfilled)} 笔。</p>
+ <p>成交率按进入执行日的委托计算。各组贡献为平仓净盈亏除以初始本金，分项四舍五入后合计可能有尾差。金额盈利因子为平仓总盈利除以总亏损绝对值，没有亏损时显示 —。单笔均值对每笔净收益率等权计算。</p>
+ </details></section>`;
+}
+function researchView(research,current){
+ if(!research?.score||!research.limited)return '<p>缺少可核验的独立回放，暂不展示排序和限仓实验。</p>';
+ const books=[['正式策略',current],['仅改综合分排序',research.score],['仅降低仓位上限至 15%',research.limited]];
+ return `<details id="researchCompare"><summary class="link">单独改变排序或仓位 · 研究方案未启用</summary>
+ ${backtestTable(['独立模拟','净收益','最大回撤','平均仓位','平仓','金额盈利因子'],books.map(([label,v])=>[label,backtestValue(v.net),backtestValue(v.drawdown),backtestValue(v.meanExposure,x=>fix(x)+'%'),backtestValue(v.closed,String),backtestValue(v.moneyProfitFactor,fix)]))}
+ <p>综合分排序保留强行业试仓日的原顺序。限仓方案沿用正式名单，新仓组合上限最多 15%，每只最多占上限的三分之一，不强制减仓。两组沿用正式择时和动态退出。</p></details>`;
+}
 function comparisonView(b){
  const c=b.comparison;
  if(!c)return '<p class="warning">原版历史结果，尚未按新版重算。</p>';
  const {original:o,current:n}=c;
  const pp=v=>(v>0?'+':'')+fix(v)+' 个百分点';
- const table=(head,body)=>`<div class="scroll"><table><thead><tr>${head.map(x=>`<th>${x}</th>`).join('')}</tr></thead><tbody>${body.map(row=>`<tr>${row.map(x=>`<td>${x}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
- const short=(r,f=pct)=>r==null?'—':f(r);
+ const table=backtestTable,short=backtestValue;
  const variants=[['原版',o],['仅改低波动排序',c.lowVol],['再加试仓及急跌暂停',c.timing],['完整新版',n]];
- const metrics=[['年化收益','annualized',pct],['同仓位指数','matched',pct],['同仓位超额','overMatched',pp],['平均仓位','meanExposure',pct],['空仓天数','flatDays',String],['成交率','fillRate',pct],['平均持有日','meanAge',fix],['盈亏比','payoff',fix],['盈利因子','profitFactor',fix],['最差单笔','worst',pct],['最长连亏','maxLossRun',String]];
+ const metrics=[['年化收益','annualized',pct],['同仓位指数','matched',pct],['同仓位超额','overMatched',pp],['平均仓位','meanExposure',pct],['空仓天数','flatDays',String],['委托成交率','executionRate',x=>fix(x)+'%'],['平均持有日','meanAge',fix],['盈亏比','payoff',fix],['金额盈利因子','moneyProfitFactor',fix],['收益率盈利因子','profitFactor',fix],['最差单笔','worst',pct],['最长连亏','maxLossRun',String]];
  const trial=c.environments.find(x=>x.tag==='强行业试仓');
  const names=ids=>ids.map(code).map(esc).join(' / ')||'—';
  return `<section class="net-check" id="swingCompare"><h3>新版与原版 · 净收益相差 ${pp(n.net-o.net)}</h3>
@@ -205,8 +230,9 @@ function comparisonView(b){
  ...(b.windows||[]).map(w=>[w.start+' 至 '+w.end,pct(w.original.net)+' · '+w.original.closed+' 笔',pct(w.net)+' · '+(w.hits+w.stops+w.timeout)+' 笔']),
  ...c.costs.map(x=>['每笔往返扣 '+fix(x.fee)+' 个百分点',pct(x.original),pct(x.current)])])}
  <p>各段从空仓独立起算。按实际日历天数折算年化，不满 90 天不展示。成本测试固定信号，按各自成本重新撮合。各期可能有未平仓交易。</p>
- ${table(['信号日环境','交易日','有精选','委托','平仓','盈利','单笔均值'],c.environments.map(g=>[esc(g.tag),g.days,g.signals,g.orders,g.closed,g.wins,short(g.average)]))}
+ ${'realizedPnl' in n?'':table(['信号日环境','交易日','有精选','委托','平仓','盈利','单笔均值'],c.environments.map(g=>[esc(g.tag),g.days,g.signals,g.orders,g.closed,g.wins,short(g.average)]))}
  </details>
+ ${researchView(c.research,n)}
  <details><summary class="link">核对 ${c.changes.length} 天名单或顺序变化及原版成交</summary>
  ${table(['日期','原版','新版'],c.changes.map(d=>[d.date,names(d.before),names(d.after)]))}
  ${table(['原版股票','信号日','买入','卖出','原因','净收益'],c.originalTrades.map(t=>[esc(t.name),t.signal,t.date+' · '+fix(t.fill),t.exit+' · '+fix(t.sell),exitName[t.reason],pct(t.net)]))}
@@ -217,7 +243,7 @@ function robustnessView(b){
  const {baseline,filtered,changes}=b.robustness;
  const delta=filtered.net-baseline.net;
  const fields=[['组合净收益','net',pct],['最大回撤','drawdown',pct],['同仓位沪深 300','matched',pct],['平均仓位','meanExposure',pct],
-   ['已平仓','closed',String],['成交率','fillRate',pct],['净盈利胜率','winRate',pct],['平均盈亏比','payoff',fix],['盈利因子','profitFactor',fix],['最长连亏','maxLossRun',String],['平均持有天数','meanAge',fix]];
+   ['已平仓','closed',String],['成交率（不计资金及起买股数限制）','fillRate',x=>fix(x)+'%'],['净盈利胜率','winRate',pct],['平均盈亏比','payoff',fix],['收益率盈利因子','profitFactor',fix],['最长连亏','maxLossRun',String],['平均持有天数','meanAge',fix]];
  const names=ids=>ids.map(code).map(esc).join(' / ')||'空缺';
  return `<div id="robustCheck" class="net-check"><h3>去掉最佳一笔，选股结果会变吗？</h3>
    <p>要求单股历史模拟去掉最赚钱的一笔后，剩余交易平均净收益仍为正。再按当前排序和行业限制重选，共 ${changes.length} 天名单变化。组合净收益 ${pct(baseline.net)} → ${pct(filtered.net)}，相差 ${delta>0?'+':''}${fix(delta,3)} 个百分点。仅作研究，未替换正式精选。</p>
@@ -235,6 +261,7 @@ function portfolioView(b){
  return `<div class="listhead"><h2>逐日组合回测</h2><span class="muted">${b.start} 至 ${b.end} · ${b.sessions} 个交易日</span></div>
  ${metricList([['组合净收益',pct(b.net)],['沪深 300',pct(b.benchmark)],['超额收益',fix(b.excess)+' 个百分点'],['最大回撤',pct(b.drawdown)]])}
  ${equityChart(b.curve)}
+ ${capitalReview(b)}
  ${comparisonView(b)}
  ${robustnessView(b)}
  ${(() => {
@@ -244,7 +271,7 @@ function portfolioView(b){
   return '<div class="review-summary"><div class="listhead"><h3>交易复盘摘要</h3><span class="muted">模拟成交后的有利、不利波动与止损路径</span></div>'+metricList([['平均最大有利波动',r.meanMfe==null?'—':pct(r.meanMfe)],['平均最大不利波动',r.meanMae==null?'—':pct(r.meanMae)],['止损后回到成本',r.recoveredAfterStop+' / '+r.stops+' 笔'],['止损后达到 +10%',String(r.targetAfterStop)+' 笔'],['止损后继续跌超 −10%',String(r.deepLossAfterStop)+' 笔'],['止损后恢复率',rate]])+'</div>';
 })()}
  ${metricList([['已平仓 / 盈利',`${b.trades.length} / ${b.wins} 笔`],[b.comparison?'跟踪退出占比':'止盈率',rate(b.hitRate)],['止损率',rate(b.stopRate)],['净盈利胜率',rate(b.winRate)]])}
- <p class="explain">${b.comparison?'触发跟踪退出':'按价格触发止盈'} ${b.hits} 笔，止损 ${b.stops} 笔，到期 ${b.timeout} 笔。扣费后净收益达到 10% 的有 ${b.trades.filter(t=>t.net>=10).length} 笔。未成交 ${b.unfilled} 笔，仓位或资金限制 ${b.blocked} 笔，期末持仓 ${b.open} 笔，待执行 ${b.pending} 笔。按组合前一日收盘仓位配置沪深 300 的模拟收益为 ${pct(b.matched)}，其余资金计零息。平均仓位 ${rate(b.meanExposure)}，收盘空仓 ${b.flatDays} 天。缺失候选日线 ${b.missing} 条，持仓缺价 ${b.suspended} 次。</p>
+ <p class="explain">${b.comparison?'触发跟踪退出':'按价格触发止盈'} ${b.hits} 笔，止损 ${b.stops} 笔，到期 ${b.timeout} 笔。扣费后净收益达到 10% 的有 ${b.trades.filter(t=>t.net>=10).length} 笔。期末持仓 ${b.open} 笔。${b.comparison?.current?.executed==null?`未成交 ${b.unfilled} 笔，仓位或资金限制 ${b.blocked} 笔，待执行 ${b.pending} 笔。`:''}按组合前一日收盘仓位配置沪深 300 的模拟收益为 ${pct(b.matched)}，其余资金计零息。平均仓位 ${rate(b.meanExposure)}，收盘空仓 ${b.flatDays} 天。缺失候选日线 ${b.missing} 条，持仓缺价 ${b.suspended} 次。</p>
  ${b.netTarget?`<div class="net-check"><h3>原版对照 · 扣费后赚 10%</h3><p>按原版名单和原版择时，将止盈价调到成本上方 10.15%，向上取整到分，止损仍按 −5%。独立回放共平仓 ${b.netTarget.closed} 笔，其中 ${b.netTarget.reached} 笔净收益达到 10%，止损 ${b.netTarget.stops} 笔，组合收益 ${pct(b.netTarget.net)}，最大回撤 ${pct(b.netTarget.drawdown)}。持仓提醒仍按价格涨幅 10% 触发。</p></div>`:''}
  ${policyReview(b)}
  ${windows?`<div class="scroll"><table><thead><tr><th>各段独立起算</th><th>组合</th><th>沪深 300</th><th>回撤</th><th>${b.comparison?'跟踪退出':'止盈'} / 止损 / 到期</th><th>空仓天数</th></tr></thead><tbody>${windows}</tbody></table></div>`:''}
@@ -254,7 +281,7 @@ function portfolioView(b){
   if(!rows.length)return '';
   return '<details class="trade-log" open><summary>推荐追踪</summary><div class="scroll"><table><thead><tr><th>信号日</th><th>股票</th><th>评分</th><th>参考买入</th><th>状态</th><th>成交价</th><th>退出原因</th><th>净收益</th></tr></thead><tbody>'+rows.map(r=>'<tr><td>'+r.signalDate+'</td><td>'+esc(r.name)+'</td><td>'+fix(r.score,1)+'</td><td>'+fix(r.reference)+'</td><td>'+esc(r.status)+'</td><td>'+(r.fill==null?'—':fix(r.fill))+'</td><td>'+esc(exitName[r.reason]||r.reason||'—')+'</td><td class="'+color(r.net)+'">'+(r.net==null?'—':pct(r.net))+'</td></tr>').join('')+'</tbody></table></div></details>';
 })()} <details class="trade-log"><summary>逐日候选与下单记录</summary><div class="scroll"><table><thead><tr><th>信号日</th><th>新仓上限</th><th>近20日政策</th><th>入选顺序与准入分</th><th>模拟委托代码</th></tr></thead><tbody>${[...b.decisions].reverse().map(d=>`<tr><td>${d.date}</td><td>${d.cap}%${d.sectorTrial?' · 强行业试仓':''}</td><td>${d.policy?.map(k=>policyKinds[k]).join(" / ")||"—"}</td><td>${d.picks.map(s=>esc(s.name)+' '+fix(s.score,1)+(s.atrPct!=null?' / ATR '+fix(s.atrPct)+'%':'')).join(' · ')||'—'}</td><td>${d.orders.map(code).join(' / ')||'—'}</td></tr>`).join('')}</tbody></table></div></details>
- <details class="trade-log" open><summary>已平仓明细</summary><div class="scroll"><table><thead><tr><th>股票</th><th>信号日</th><th>买入日</th><th>成交价</th><th>卖出日</th><th>卖出价</th><th>退出原因</th><th>净收益</th></tr></thead><tbody>${[...b.trades].reverse().map(t=>`<tr><td>${esc(t.name)}</td><td>${t.signal}</td><td>${t.date}</td><td>${fix(t.fill)}</td><td>${t.exit}</td><td>${fix(t.sell)}</td><td>${exitName[t.reason]}${t.ambiguous?'（同日双触）':''}</td><td class="${color(t.net)}">${pct(t.net)}</td></tr>`).join('')}</tbody></table></div></details>`;
+ <details class="trade-log" open><summary>已平仓明细</summary><div class="scroll"><table><thead><tr><th>股票</th><th>信号日</th><th>买入日</th><th>成交价</th><th>卖出日</th><th>卖出价</th><th>退出原因</th><th>净收益</th><th>净盈亏（元）</th></tr></thead><tbody>${[...b.trades].reverse().map(t=>`<tr><td>${esc(t.name)}</td><td>${t.signal}</td><td>${t.date}</td><td>${fix(t.fill)}</td><td>${t.exit}</td><td>${fix(t.sell)}</td><td>${exitName[t.reason]}${t.ambiguous?'（同日双触）':''}</td><td class="${color(t.net)}">${pct(t.net)}</td><td class="${color(t.pnl)}">${pnlText(t.pnl)}</td></tr>`).join('')}</tbody></table></div></details>`;
 }
 function test(){
  $('#content').innerHTML=top('策略回测','')+`<section class="surface list backtest">${portfolioView(db.backtest)}</section>`;
@@ -335,9 +362,11 @@ async function stock(id){
    if(s.volume===0){$('#subchart').textContent='暂无当日成交日线。';return}
    if(!db.history[id]&&!recentBars.has(id)){
      if(!online)throw Error();
-     const r=await (await fetch('/api/stock/'+id,{signal:AbortSignal.timeout(30000)})).json();
+     const res=await fetch('/api/bars/'+id,{headers:{'X-Revision':db.revision,'X-Decision':db.decisionId},signal:AbortSignal.timeout(30000)});
+     if(res.status===409){if(modalId===id&&$('#subchart'))$('#subchart').textContent='收盘数据已更新，请刷新页面。';return}
+     const r=await res.json();
      if(modalId!==id)return;
-     if(!r.bars?.length||r.date!==db.date)throw Error();
+     if(!r.bars?.length||r.date!==db.date||r.revision!==db.revision||r.decisionId!==db.decisionId)throw Error();
      if(recentBars.size>=24)recentBars.delete(recentBars.keys().next().value);
      recentBars.set(id,r.bars);
    }
@@ -377,8 +406,8 @@ async function update(){
  if(!online){dialog('更新行情','<div class="doc"><p>当前是离线快照。双击项目文件夹内的「启动看板.cmd」，即可打开支持联网更新的版本。</p></div>');return}
  if(await pollPrices())return notice($('#liveInfo').textContent); updating=true;if($('.refresh'))$('.refresh').disabled=true;
  try{
-  const r=await fetch('/api/update',{method:'POST',headers:{'X-Local':'1'}});if(!r.ok)throw Error();const {date,updated}=await r.json();
-  if(date>db.date || (updated && updated!==db.updated) || !db.strategy.policy || db.strategy.policy.missing.length || db.strategy.problem || db.strategy.unknown)location.reload();else notice('暂无更新，当前为 '+db.date+' 收盘数据');
+  const r=await fetch('/api/update',{method:'POST',headers:{'X-Local':'1'}});if(!r.ok)throw Error();const {date,updated,viewId}=await r.json();
+  if(viewId&&viewId!==db.viewId || date>db.date || (updated && updated!==db.updated) || !db.strategy.policy || db.strategy.policy.missing.length || db.strategy.problem || db.strategy.unknown)location.reload();else notice('暂无更新，当前为 '+db.date+' 收盘数据');
  }catch{notice('未获取到完整收盘行情，保留 '+db.date+' 快照')}
  finally{updating=false;if($('.refresh'))$('.refresh').disabled=false}
 }
@@ -418,7 +447,7 @@ setInterval(async()=>{
  if(!online)return;
  checkingStatus=true;
  try{const s=await (await fetch('/api/status',{signal:AbortSignal.timeout(8000)})).json();
-  if((s.date>db.date||s.date===db.date&&s.updated>db.updated)&&!$('#modal').open&&!document.activeElement.matches('input,textarea,select'))location.reload();
+  if((s.viewId&&s.viewId!==db.viewId||s.date>db.date||s.date===db.date&&s.updated>db.updated)&&!$('#modal').open&&!document.activeElement.matches('input,textarea,select'))location.reload();
   else if((view==='lab'||view==='picks')&&s.date===db.date){
     const root=$('#studyEvidence')||$('#aiSelection');
     if(root)await attachEvidence(root);

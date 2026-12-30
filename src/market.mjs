@@ -1,4 +1,5 @@
-import {mkdir,readFile} from 'node:fs/promises';
+import {stockId} from './storage.mjs';
+import {closeReadyAt} from './calendar.mjs';
 import {setTimeout as pause} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 import {resolve} from 'node:path';
@@ -34,7 +35,6 @@ export async function daily(id,date,stock){
   if(bars.at(-1)?.[0]!==date)throw Error('缺少当日行情');
   return adjusted((stock?alignBars(bars,stock,date):bars).slice(-280));
 }
-const stockId=c=>(c.startsWith('6')?'sh':/^[489]/.test(c)?'bj':'sz')+c;
 // The same dated Eastmoney section supplies the universe, returns and
 // fundamentals to the live plan, AI features, pulse and historical replay.
 export function closeRows(values,body,date){
@@ -82,13 +82,12 @@ async function pool(values,date){
   if(stocks.filter(s=>s.traded).length<.98*stocks.length)throw Error('有效成交覆盖不足');
   return stocks;
 }
-export async function refresh(force=false,{persist=true}={}){
+export async function refresh(force=false,{persist=true,last}={}){
   const now=clock(),today=now.slice(0,10);
   const indices=await Promise.all(codes.map(intraday));
   const date=indices[0].date;
-  if(indices.some(x=>x.date!==date||x.time<'1500'||x.line.at(-1)[0]<'1500')||date>today||(date===today&&now.slice(11,16)<'15:10'))throw Error('等待完整收盘行情');
+  if(indices.some(x=>x.date!==date||x.time<'1500'||x.line.at(-1)[0]<'1500')||date>today||(date===today&&now.slice(11,16)<closeReadyAt))throw Error('等待完整收盘行情');
   if(!persist && date!==today)return null;
-  const last=persist?await readFile(pathTo('data/market.json'),'utf8').then(JSON.parse,()=>null):null;
   if(last?.date>date)throw Error('行情源日期落后');
   const reuse=last?.date===date&&last.unified===1&&!force;
   if(reuse && last.plan?.version===3 && last.plan.risk.originalCap!=null && !last.plan.incomplete && !last.plan.risk.policy.missing.length)return last;
@@ -97,14 +96,17 @@ export async function refresh(force=false,{persist=true}={}){
   const values=await valuations(date,persist);
   const stocks=await pool(values,date);
   const {enrich}=await import('./strategy.mjs');
-  const snapshot=await enrich({date,updated:clock().slice(0,19),indices,stocks,history:{},unified:1},persist,values);
-  if(!persist)return snapshot;
-  await mkdir(pathTo('data'),{recursive:true});
-  const {saveJson}=await import('./research.mjs');
-  await saveJson(pathTo('data/market.json'),snapshot);
-  console.log(date, '收盘股票',stocks.length,'核验日线',Object.keys(snapshot.history).length);
-  return snapshot;
+  return enrich({date,updated:clock().slice(0,19),indices,stocks,history:{},unified:1},persist,values);
 }
 if(process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
-  refresh(true).catch(error=>{console.error(error.message);process.exitCode=1});
+  async function update(){
+    const {current}=await import('./publication.mjs');
+    const {publish}=await import('./dashboard.mjs');
+    const {market,manifest}=await current({allowEmpty:true});
+    const snapshot=await refresh(true,{last:market});
+    const data=await publish(snapshot,manifest?.viewId??null);
+    if(data.exportPending)throw Error('收盘已发布，离线导出待重试');
+    console.log(data.date,'收盘股票',data.stocks.length,'核验日线',Object.keys(data.history).length);
+  }
+  update().catch(error=>{console.error(error.message);process.exitCode=1});
 }
