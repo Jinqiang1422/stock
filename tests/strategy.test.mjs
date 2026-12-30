@@ -171,6 +171,32 @@ test('旧档补算依赖覆盖两个组合并按标的去重，完整档无需�
   assert.equal(reads.length,2);
 });
 
+test('带研究结果的旧档也须核验复盘，缺少日线时隐藏旧值，且不写回存档',async()=>{
+  const list=days.map((d,i)=>{
+    const picks=i?[]:[{...pick,atr:1}];
+    return {...d,date:'2026-12-1'+(4+i),picks,original:picks,robust:picks,unrestricted:picks,
+      risk:{cap:45,originalCap:45,policy:{baseCap:45,trialCap:45,events:[]}}};
+  });
+  const bars=[['2026-12-15',100,100,101,99,1],['2026-12-16',94,95,111,90,1]];
+  const book=compareBooks(list,new Map([[pick.id,bars]]));
+  delete book.review.version;
+  book.review.summary.meanMfe=11;
+  book.review.summary.stopRecoveryRate=0;
+  book.trades[0].review.mfe=11;
+  const saved=structuredClone(book);
+  assert.deepEqual(archiveKeys(book),['raw-2026-12-16-'+pick.id]);
+  const fixed=await reviewArchive(book,async()=>bars);
+  assert.ok(Math.abs(fixed.review.summary.meanMfe-1)<1e-8);
+  assert.equal(fixed.review.summary.stopRecoveryRate,null);
+  assert.equal(fixed.trades[0].review.mfe,fixed.review.summary.meanMfe);
+  assert.deepEqual(archiveKeys(fixed),[]);
+  const unavailable=await reviewArchive(book,async()=>{throw Error('missing')});
+  assert.ok(!unavailable.review);
+  assert.ok(!unavailable.trades[0].review);
+  assert.deepEqual(unavailable.curve,book.curve);
+  assert.deepEqual(book,saved);
+});
+
 test('旧存档只读补算，日线缺失或任一基准曲线不一致时隐藏研究结果，仍保留金额归因',async()=>{
   const list=days.map((d,i)=>{
     const picks=i?[]:[{...pick,atr:1}];

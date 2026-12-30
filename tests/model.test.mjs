@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {simulate,report,exitOrder,analyse,selectPicks,adjusted,swingLevels,swingExit} from '../src/model.mjs';
 import {trackClose} from '../src/swing-track.mjs';
-import {evaluateDay} from '../src/strategy.mjs';
+import {candles,evaluateDay} from '../src/strategy.mjs';
 import snapshot from './fixtures/market.mjs';
 
 test('公告前后复用同一次排名，重新分配仓位不污染前次结果，行情或候选池更换时失效',async t=>{
@@ -30,6 +30,47 @@ test('公告前后复用同一次排名，重新分配仓位不污染前次结�
 });
 
 const rows=Array.from({length:23},(_,i)=>[String(i),99,100,102,98,10000]);
+test('个股停牌日被过滤后，不能顺延买入或凑满五笔准入样本',async t=>{
+  const id='sh600000',bars=structuredClone(snapshot.history[id].slice(-122));
+  const close=bars[20][2];
+  bars[21]=[bars[21][0],close,close,close,close,0];
+  bars[22][4]=close-.12;
+  t.mock.method(globalThis,'fetch',async url=>url.endsWith('qfq.js')
+    ?new Response('var sh600000qfq={"data":[{"d":"2020-01-01","f":1}]}')
+    :Response.json(bars.map(([day,open,close,high,low,v])=>({day,open,close,high,low,volume:v*100}))));
+  const filtered=await candles(id,snapshot.date,false);
+  for(const history of [bars,filtered]){
+    assert.equal(simulate(history,20),null);
+    assert.equal(analyse(history).trades.length,4);
+    assert.deepEqual(report({...snapshot,history:{[id]:history}}).picks,[]);
+  }
+});
+test('周末和休市不作停牌，委托只在下一个市场交易日有效',()=>{
+  const dated=structuredClone(rows);
+  dated[20][0]='2026-09-30';
+  dated[21][0]='2026-10-08';
+  dated[22][0]='2026-10-09';
+  assert.equal(simulate(dated,20).fill,100);
+  dated[21][0]='2026-10-09';
+  dated[22][0]='2026-10-12';
+  assert.equal(simulate(dated,20),null);
+});
+test('基准区间内缺少对应交易日时，不按个股日线推断成交',()=>{
+  const dated=structuredClone(rows);
+  dated[20][0]='2026-11-02';
+  dated[21][0]='2026-11-03';
+  dated[22][0]='2026-11-04';
+  const sessions=new Map([['2026-11-02',0],['2026-11-04',1]]);
+  assert.equal(simulate(dated,20,sessions),null);
+});
+test('持有期按市场交易日计，停牌期间到期则复牌退出',()=>{
+  const dated=structuredClone(rows);
+  dated[20][0]='2026-11-02';
+  dated[21][0]='2026-11-03';
+  dated[22]=['2026-12-01',100,100,101,99,1];
+  assert.equal(simulate(dated,20).age,21);
+  assert.equal(simulate(dated,20).reason,'timeout');
+});
 rows[20]=['signal',99,101,102,98,10000];
 rows[21]=['entry',100.5,101,115,89,10000];
 rows[22]=['exit',100,109,111,98,10000];

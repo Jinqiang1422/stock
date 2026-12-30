@@ -8,6 +8,7 @@ import {priceIndex,reviewTrades,summarizeReviews} from './review.mjs';
 const change=(value,base)=>100*(value/base-1);
 const percent=(count,total)=>total?100*count/total:null;
 const capital=1_000_000;
+const reviewVersion=2;
 
 function tradePnl({quantity,fill,net}){
   return Number.isInteger(quantity)&&quantity>0&&Number.isFinite(fill)&&fill>0&&Number.isFinite(net)
@@ -159,7 +160,7 @@ function simulateBook(days,bars,options={},withReview=false) {
     const dates=days.map(day=>day.date);
     const reviewed=reviewTrades(trades,bars,dates);
     const open=reviewTrades(Array.from(positions.values(),buyEvent),bars,dates);
-    review={summary:summarizeReviews(reviewed),trades:reviewed,open};
+    review={version:reviewVersion,summary:summarizeReviews(reviewed),trades:reviewed,open};
   }
   const n=trades.length, wins=trades.filter(t=>t.net>0).length;
   const hits=trades.filter(t=>t.reason==='profit'||t.reason==='trail').length,stops=trades.filter(t=>t.reason==='loss').length;
@@ -237,11 +238,13 @@ function researchBooks(days,original,bars){
 function hasOriginal(c){
   return Array.isArray(c?.originalTrades)&&c.originalTrades.length===c.original?.closed;
 }
+const outdatedReview=book=>book?.review?.version!==reviewVersion&&
+  Boolean(book?.review||book?.trades?.some(t=>t.review)||book?.comparison?.originalTrades?.some(t=>t.review));
 
 // A single dependency list drives both cache invalidation and actual local reads.
 function archiveInputs(book){
   const c=book?.comparison;
-  if(book?.version!==4||!hasOriginal(c)||Object.hasOwn(c,'research')||
+  if(book?.version!==4||!hasOriginal(c)||(Object.hasOwn(c,'research')&&!outdatedReview(book))||
     book.capital!==capital||!/^\d{4}-\d{2}-\d{2}$/.test(book.end))return null;
   const {curve,decisions}=book,{originalDecisions}=c;
   if(!Array.isArray(curve)||!Array.isArray(decisions)||!Array.isArray(originalDecisions)||
@@ -264,7 +267,7 @@ export function archiveKeys(book){
 
 // Older v4 snapshots contain the two daily lists, but not the counterfactual books.
 // Reuse only local bars, and require both recorded paths to reproduce first.
-async function archiveResearch(book,read){
+async function replayArchive(book,read){
   const inputs=archiveInputs(book);
   if(!inputs)return null;
   const {curve,decisions,comparison:{originalDecisions}}=book;
@@ -281,8 +284,14 @@ async function archiveResearch(book,read){
   });
   const matches=(replay,key)=>!missingBars(replay)&&replay.curve.every((p,i)=>p.net===curve[i][key]);
   const bars=priceIndex(series);
-  if(!matches(simulateBook(days,bars,{dynamic:true}),'net')||!matches(simulateBook(original,bars),'original'))return null;
-  return researchBooks(days,original,bars);
+  const restore=outdatedReview(book);
+  const current=simulateBook(days,bars,{dynamic:true},restore),legacy=simulateBook(original,bars,{},restore);
+  if(!matches(current,'net')||!matches(legacy,'original'))return null;
+  const sameTrades=(fresh,saved)=>fresh.length===saved.length&&fresh.every((trade,i)=>
+    ['id','date','fill','exit','sell','reason','quantity'].every(key=>trade[key]===saved[i][key]));
+  if(restore&&(!sameTrades(current.trades,book.trades)||!sameTrades(legacy.trades,book.comparison.originalTrades)))return null;
+  return {review:current.review,original:legacy.review,
+    research:Object.hasOwn(book.comparison,'research')?book.comparison.research:researchBooks(days,original,bars)};
 }
 
 // Old exports appended another copy of each outstanding buy after the last event.
@@ -296,16 +305,28 @@ function restoreFills(book){
 }
 
 export async function reviewArchive(archive,read=readReplay){
-  const book=restoreFills(archive);
-  const c=book?.comparison;
-  if(book?.version!==4||!c)return book;
+  let book=restoreFills(archive);
+  const restore=outdatedReview(book);
+  const full=book?.version===4&&book.comparison;
+  if(!full&&!restore)return book;
+  const replay=full&&await replayArchive(book,read).catch(()=>null);
+  if(restore){
+    // Never mix a stale path with a corrected summary. Keep the archived trades
+    // intact and hide obsolete statistics when local bars cannot verify them.
+    const attach=(trades,review)=>trades?.map(({review:old,...trade},i)=>
+      review?{...trade,review:review.trades[i].review}:trade);
+    book={...book,review:replay?.review,trades:attach(book.trades,replay?.review)};
+    if(book.comparison)book.comparison={...book.comparison,originalTrades:attach(book.comparison.originalTrades,replay?.original)};
+  }
+  if(!full)return book;
+  const c=book.comparison;
   if(!Array.isArray(book.trades)||!Array.isArray(book.decisions)||!Array.isArray(book.curve))return null;
   const complete=hasOriginal(c);
   if(complete&&Object.hasOwn(c,'research'))return book;
   const current=bookSummary(book);
   const original=complete?bookSummary({...c.original,start:book.start,end:book.end,capital:book.capital,
     trades:c.originalTrades,decisions:c.originalDecisions}):{...c.original,moneyProfitFactor:null,executionRate:null};
-  const research=complete?await archiveResearch(book,read).catch(()=>null):null;
+  const research=replay?.research??null;
   return {...book,trades:book.trades.map(t=>({...t,pnl:tradePnl(t)})),
     comparison:{...c,current,original,originalTrades:complete?c.originalTrades:[],environments:environment(book),research}};
 }

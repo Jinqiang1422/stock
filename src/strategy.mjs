@@ -123,6 +123,7 @@ export function screenPool({pool,risk}){
 
 export async function plans(end, count, persist=true, section) {
   const benchmark=await sessions(end,count+59,persist,true);
+  const sessionsByDate=benchmark.map(day=>day.date);
   const days=benchmark.slice(-count-59);
   const [reports,archive]=await Promise.all([
     loadReports(days[59].date,end,persist),policyArchive(benchmark,persist)
@@ -153,7 +154,7 @@ export async function plans(end, count, persist=true, section) {
       plan.risk={...plan.risk,originalCap:plan.risk.cap,cap:0,reasons:['强势行业历史数据待核验']};
     }
     if(date===end)plan.risk.policy.study=policyStudy(benchmark,archive);
-    result.push({...plan,close});
+    result.push({...plan,close,sessionDates:sessionsByDate.slice(0,benchmark.length-days.length+i+1)});
   }
   return result;
 }

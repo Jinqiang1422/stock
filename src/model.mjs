@@ -1,4 +1,5 @@
 import {levels,rules} from './rules.mjs';
+import {following} from './calendar.mjs';
 export {rules};
 export const swing=Object.freeze({atrMultiple:2,maxLoss:5,activate:10,trail:4});
 const mean = values => values.reduce((sum,x)=>sum+x,0)/values.length;
@@ -90,7 +91,19 @@ export function exitOrder(bar,cost,age,netTarget=false,fee=rules.fee) {
   if (age>=rules.holding) return {reason:'timeout',sell:close};
   return null;
 }
-export function simulate(bars,i) {
+// Count market sessions, not stock bars: a suspension can omit individual rows.
+// Old snapshots without a benchmark calendar use the local exchange calendar.
+function sessionDistance(from,to,sessions){
+  const a=sessions?.get(from),b=sessions?.get(to);
+  if(a!=null&&b!=null)return b-a;
+  if(sessions?.size&&from>=sessions.keys().next().value)return 0;
+  if(!/^\d{4}-\d\d-\d\d$/.test(from))return 1;
+  if(!(to>from)||!Number.isFinite(Date.parse(to)))return 0;
+  let n=1,day=following(from).toISOString().slice(0,10);
+  while(day<to){day=following(day).toISOString().slice(0,10);n++}
+  return day===to?n:0;
+}
+export function simulate(bars,i,sessions) {
   if (i<19 || i+1>=bars.length) return null;
   const today=bars[i];
   if(today[2]<=today[1]||today[3]<=today[4])return null;
@@ -101,31 +114,34 @@ export function simulate(bars,i) {
   const sig=signal(bars,i);
   if (!sig.valid) return null;
   const bar=bars[i+1],fill=entry(bar,sig.buy,bars[i][2]);
-  if (!fill) return null;
-  let cost=fill;
+  if (!fill || sessionDistance(today[0],bar[0],sessions)!==1) return null;
+  let cost=fill,age=1;
   for (let j=i+2;j<bars.length;j++) {
     const row=bars[j];
+    const elapsed=sessionDistance(bars[j-1][0],row[0],sessions);
+    if(elapsed<=0)return null;
     if (row[8]>0) cost*=row[8]/bars[j-1][2];
-    const exit=exitOrder(row,cost,j-i);
-    if (exit) return {date:bar[0],fill,day:move(bar[2],fill),exit:row[0],age:j-i,...exit,next:move(exit.sell,cost)-rules.fee};
+    age+=elapsed;
+    const exit=exitOrder(row,cost,age);
+    if (exit) return {date:bar[0],fill,day:move(bar[2],fill),exit:row[0],age,...exit,next:move(exit.sell,cost)-rules.fee};
   }
   return {date:bar[0],fill,reason:'open'};
 }
 export function currentSignal(bars) {
   return bars?.length>=30 ? signal(bars,bars.length-1) : null;
 }
-export function analyse(bars,current) {
+export function analyse(bars,current,sessions) {
   if (!bars || bars.length<30) return null;
   const last=bars.length-1;
   current??=signal(bars,last);
   const trades=[];
   for (let i=Math.max(20,last-240);i<last;i++) {
-    const trade=simulate(bars,i);
+    const trade=simulate(bars,i,sessions);
     if (!trade) continue;
     if (trade.reason==='open') break;
     trades.push(trade);
     // The next signal may only be formed after this trade has exited.
-    i+=trade.age-1;
+    while(bars[i+1][0]!==trade.exit)i++;
   }
   const n=trades.length;
   const hits=trades.filter(t=>t.reason==='profit').length;
@@ -138,6 +154,7 @@ export function analyse(bars,current) {
 
 export function rank(plan,history) {
   const analysis={}, ranked=[];
+  const sessions=plan.sessionDates&&new Map(plan.sessionDates.map((date,i)=>[date,i]));
   for (const stock of plan.pool) {
     const bars=history[stock.id],bar=bars?.at(-1);
     if (!bar || bar[0]!==plan.date || Math.abs(bar[2]-stock.close)>.006 || bars.length<120) continue;
@@ -146,7 +163,7 @@ export function rank(plan,history) {
     if (!(bar[4]*bar[5]*100>=2e8) || !(turnover>=.35 && turnover<15)) continue;
     const current=signal(bars,bars.length-1);
     if(!current.valid)continue;
-    const stats=analyse(bars,current);
+    const stats=analyse(bars,current,sessions);
     analysis[stock.id]=stats;
     const n=stats.trades.length;
     if (n<rules.minSamples || stats.net<=0 || stats.stops*2>n) continue;
@@ -181,7 +198,7 @@ export function selectPicks(plan,{analysis,ranked,original},robust=false,legacy=
 // A live screen owns an immutable history. Backtests consume rank() directly.
 // Notices and position sizes do not affect ranking, only selection.
 const prepared=new WeakMap();
-const rankingKey=plan=>JSON.stringify([plan.date,plan.pool,plan.risk.cap>0||plan.risk.originalCap>0]);
+const rankingKey=plan=>JSON.stringify([plan.date,plan.sessionDates,plan.pool,plan.risk.cap>0||plan.risk.originalCap>0]);
 export function prepareRanking(plan,history) {
   for(const [id,rows] of Object.entries(history)){
     history[id]=Object.freeze(rows.map(row=>Object.freeze(row.slice())));
