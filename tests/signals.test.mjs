@@ -73,16 +73,17 @@ test('MACD 递推、均量及方向确认，突破不能由未确认的报价替
   Object.assign(a.at(-2),{close:10.2,high:10.2});
   assert.equal(signalForPosition(indicators(a,slot),q,true).kind,'hold');
 });
-test('继续买入带量价、均线和 MACD 理由，盘中缓存、重启与去重，不泄露交易信息',async()=>{
+test('无总资产时，页面和飞书仅作技术观察并标注额度待核验，保留量价、均线、MACD 和去重',async()=>{
   let n=0;
   const h=harness({load:async()=>{n++;return bars()}});
   const m=await h.open();await m.tick();await m.tick();assert.equal(n,1);
   await (await h.open()).tick();assert.equal(h.messages.length,1);
   const msg=h.messages[0];
-  for(const pattern of [/继续买入/,/突破/,/MACD 金叉/,/MA20/,/2\.00 倍/,/10:00/,/未自动下单/])assert.match(msg,pattern);
-  assert.doesNotMatch(msg,/持有股数|每股成本|盈亏金额/);
+  for(const pattern of [/技术观察/,/仓位额度待核验/,/突破/,/MACD 金叉/,/MA20/,/2\.00 倍/,/10:00/,/未自动下单/])assert.match(msg,pattern);
+  assert.doesNotMatch(msg,/继续买入|持有股数|每股成本|盈亏金额/);
   const p=(await m.request({op:'status'})).rows[0];
   assert.equal(p.signals.add.state,'sent');assert.equal(p.technical.kind,'add');
+  assert.equal(p.technical.label,'技术观察');assert.match(p.technical.reason,/仓位额度待核验/);
 });
 test('风险开关，持有和卖出分开提醒，今日买入提示 T+1，卖出后不反向提示',async()=>{
   let data=bars();

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {replay,valuePortfolio} from '../src/ledger.mjs';
 import {analyzePortfolio,portfolioReview} from '../src/portfolio.mjs';
-import {levels} from '../src/monitor.mjs';
+import {createMonitor,levels} from '../src/monitor.mjs';
 const day='2026-12-16',prior='2026-12-15',id='sh600000',b='sz000001';
 const entry=(side,date,qty,price,fee=0,symbol=id)=>({id:symbol,name:symbol,side,date,qty,price,fee});
 const context={day,previousDate:prior,previous:new Map([['600000',12],['000001',15]]),sectorDate:day,sectors:new Map([['600000','银行'],['000001','银行']])};
@@ -50,4 +50,22 @@ test('盘中只接受相邻交易日的前收，本地历史缺失仍保留交�
   const snap={date:prior,stocks:[{id,close:12}]};
   assert.equal((await portfolioReview(data,snap)).daily,100);
   assert.equal((await portfolioReview(data,{...snap,date:'2026-12-14'})).daily,null);
+});
+test('收盘快照延迟时继续核对尾盘暂估，按收盘价修正当日盈亏',async()=>{
+  const snapshot={unified:1,date:prior,stocks:[{id,close:10}],decisionId:'late-close'};
+  const holdings={rows:[{id,cost:10,bought:prior}],trades:[entry('buy',prior,1000,10)]};
+  let stamp=day+'T15:01:01',q={time:day+'T14:59:00',price:10.2},calls=0;
+  const monitor=await createMonitor({storage:{load:async()=>holdings},stocks:()=>snapshot.stocks,marketDate:()=>snapshot.date,
+    now:()=>stamp,bound:async()=>false,getQuotes:async()=>{calls++;return new Map([[id,q]])}});
+  const review=async()=>{await monitor.tick();return portfolioReview(await monitor.request({op:'status'}),snapshot)};
+  const early=await review();
+  assert.equal(early.daily,200);
+  stamp=day+'T15:15:01';q={time:day+'T15:00:00',price:9.8};
+  const final=await review();
+  assert.equal(final.daily,-200);
+  assert.equal(early.lines[0].status,'最近有效价暂估');
+  assert.equal(final.lines[0].status,'');
+  stamp=day+'T15:22:01';await review();assert.equal(calls,2);
+  snapshot.date=day;snapshot.stocks[0].close=9.75;
+  assert.equal((await monitor.request({op:'status'})).rows[0].mark.price,9.75);
 });

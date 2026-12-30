@@ -96,14 +96,14 @@ function signalPanel(rows,active,mark){
    const latest=Object.values(p.signals||{}).sort((a,b)=>b.at.localeCompare(a.at))[0];
    const s=p.technical;
    if(!s&&!latest)return '';
-   const style=s?.kind==='sell'?'down':s?.kind==='add'?'up':'blue';
+   const style=s?.kind==='sell'?'down':'blue';
    return `<article><div><b>${esc(p.name)}</b> <span class="${style}">${esc(s?.label||'休市')}</span></div>
     <div>${s?`<p>${esc(s.reason)}</p><small>${esc(s.detail||'')}</small>`:''}
     ${latest?`<small>最近提醒 · ${esc(latest.quoteTime.replace('T',' '))} · ${esc(latest.label)} · ${mark[latest.state]}</small>`:''}</div></article>`;
  }).join('');
  return `<section class="surface list positionList intradaySignals"><div class="listhead"><h2>持仓技术信号</h2><span class="muted">5 分钟线 · 量价与 MACD</span></div>
  ${notes||'<p class="tradeHint">交易时段内自动检查，上午 09:35、下午 13:05 起使用本时段已收完的 K 线。</p>'}
- <p class="tradeHint">${active?'成交量与前 5 个交易日同一时段比较。':''}卖出、持有、继续买入分别按每股每日一次推送。大盘暂停开仓时不提示加仓。</p></section>`;
+ <p class="tradeHint">${active?'成交量与前 5 个交易日同一时段比较。':''}卖出、持有、技术观察各按每股每日一次推送。缺少账户总资产时，仓位额度待核验。</p></section>`;
 }
 let reviewTab='',roundWindow=20;
 const weightText=n=>Number.isFinite(n)?fix(n,1)+'%':'—';
@@ -156,6 +156,7 @@ function paintPositions(){
  const markup=`<section class="surface pnlSummary"><div class="stats">
  ${[['持仓市值',s.value],['当日盈亏',portfolio.review?.daily],['浮动盈亏',s.floating],['累计已实现盈亏',s.realized],['累计总盈亏',s.total]].map(([label,n],i)=>`<div><span>${label}（元）</span><b class="${i?color(n):''}">${i?profitText(n):cashText(n)}</b></div>`).join('')}</div>
  <div class="monitorLine"><span>${ico('chart',17)} ${status}${active&&lastCheck?' · '+esc(lastCheck.slice(11)):''}</span><span>每 15 秒检查 · 止盈 +10% / 止损 −5%</span><button class="link" data-action="feishu">飞书${bound?'已绑定':'未绑定'} ${ico('arrow',14)}</button></div></section>
+ ${!active&&cached?'<p class="warning">'+cached+' 只仍用休市前报价暂估，持仓市值和盈亏待核验。</p>':''}
  ${s.missing||s.unpriced?`<p class="warning">${s.missing?s.missing+' 只原持仓待补录股数。':''}${s.unpriced?s.unpriced+' 只持仓暂无有效估值。':''}市值、浮动盈亏和总盈亏待数据齐全后显示。</p>`:''}
  ${!bound?'<p class="warning">飞书尚未绑定，无法发送持仓提醒。</p>':''}${warning&&active?`<p class="warning">${esc(warning)}${cached?`其中 ${cached} 只用 90 秒内最近有效价暂估盈亏。`:''}</p>`:''}
  <div class="surface list positionList"><div class="listhead"><h2>我的持仓 <span class="muted">${rows.length} 只</span></h2><span class="muted">手动记账 · 单位为元、股</span></div>

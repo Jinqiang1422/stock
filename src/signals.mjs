@@ -73,7 +73,7 @@ function calculate(rows,slot){
   return {2:range(2),5:range(5)};
 }
 
-export const labels={sell:'卖出',hold:'持有',add:'继续买入'};
+export const labels={sell:'卖出',hold:'持有',add:'技术观察'};
 export function signalForPosition(m,q,allowAdd){
   if(!m||!q||q.time<m.slot||!(q.previous>0)||Math.abs(m.reference-q.previous)>.005)return null;
   const {change,ratio,ma20,spread,previous,high,low,close}=m;
@@ -104,7 +104,7 @@ export function signalForPosition(m,q,allowAdd){
 export function signalText(events){
   return ['知势｜持仓技术信号 · 5 分钟线',...events.map(e=>{
     const caution=e.kind==='sell'?(e.boughtToday?'今日新买入部分受 T+1 限制，当日不可卖出。':'请核实可卖数量。'):
-      e.kind==='add'?'请先核对仓位额度及风险。':'';
+      e.kind==='add'?'请先对照持仓市值和组合上限核算剩余额度。':'';
     return ['\n【'+e.label+'】'+e.name+'（'+e.id.slice(2)+'） · 现价 '+e.price.toFixed(2)+' 元 · '+e.time.replace('T',' '),
       e.reason,e.detail,caution].filter(Boolean).join('\n');
   }),'\n仅按技术规则提示，行情可能延迟，未自动下单。'].join('\n');
