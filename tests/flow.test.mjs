@@ -3,6 +3,28 @@ import assert from 'node:assert/strict';
 import {flowSnapshot,createFlowMonitor,priceTape,fetchFlows,createQuoteService} from '../src/flow.mjs';
 
 const morning='2026-12-21T09:30:12';
+test('采样覆盖只按交易时段已结束的分钟核对，午休和离线缺口不补造',async()=>{
+  let stamp=morning;
+  const monitor=await createFlowMonitor({now:()=>stamp,stocks:()=>[],load:async()=>null,loadClose:async()=>null,
+    save:async()=>{},fetchData:async()=>input(stamp)});
+  const coverage=()=>monitor.status().coverage;
+  assert.equal(coverage(),null);
+  await monitor.tick();
+  stamp='2026-12-21T09:31:00';
+  assert.deepEqual(coverage(),{samples:1,expected:1});
+  await monitor.tick();
+  assert.deepEqual(coverage(),{samples:1,expected:1});
+  stamp='2026-12-21T12:30:00';
+  assert.deepEqual(coverage(),{samples:2,expected:121});
+  stamp='2026-12-21T13:00:03';
+  assert.deepEqual(coverage(),{samples:2,expected:121});
+  stamp='2026-12-21T15:10:00';
+  assert.deepEqual(coverage(),{samples:2,expected:242});
+  stamp='2026-12-22T10:01:00';
+  assert.deepEqual(coverage(),{samples:null,expected:31});
+  stamp='2026-12-26T16:00:00';
+  assert.equal(coverage(),null);
+});
 function input(time=morning){
   const ids=Array.from({length:12},(_,i)=>'sh'+(600000+i));
   const rows=[...ids,'sh000001'].map((id,i)=>({f13:1,f12:id.slice(2),f14:id,

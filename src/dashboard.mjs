@@ -69,6 +69,7 @@ export async function prepareView(snapshot){
   const viewId=digest([data.decisionId,data.updated,overview,review,tracking]);
   const view={...data,viewId,bookVersion:version,overview,tracking,archive};
   const page=publicData(view);
+  page.backtestEnd=review?.end;
   page.pulse=overview;
   if(tracking){
     const {archive,...publicTracking}=tracking;

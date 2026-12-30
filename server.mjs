@@ -2,7 +2,7 @@ import http from 'node:http';
 import {current} from './src/publication.mjs';
 import {closeReadyAt,tradingDay} from './src/calendar.mjs';
 import {publish,pageFor,bookRevision} from './src/dashboard.mjs';
-import {requestCache,acceptsGzip,revision} from './src/snapshots.mjs';
+import {requestCache,acceptsGzip,revision,refreshQueue} from './src/snapshots.mjs';
 import {createFlowMonitor,createQuoteService} from './src/flow.mjs';
 import {createSequoia} from './src/sequoia.mjs';
 import {readSerenity} from './src/serenity.mjs';
@@ -45,16 +45,11 @@ function loadBars(stock,snapshot){
   if(snapshot!==data)return barsFor(stock,snapshot);
   return cache(stock.id,()=>barsFor(stock,snapshot));
 }
-let running,lastCheck=0;
-async function check(){
-  if(running)return running;
-  if(Date.now()-lastCheck<30000)return;
+const check=refreshQueue(async force=>{
   const base=data;
-  running=refresh(false,{last:base}).then(async snapshot=>{
-    if(snapshot!==base)await install(snapshot,base.viewId);
-    lastCheck=Date.now();
-  }).finally(()=>{running=null});return running;
-}
+  const snapshot=await refresh(force,{last:base});
+  if(snapshot!==base)await install(snapshot,base.viewId);
+});
 if(build){
   if(data.exportPending)throw Error("离线导出待重试");
 }else{
@@ -123,7 +118,10 @@ if(build){
           try{return send(await readSerenity(stocks))}
           catch{return send({problem:'监控记录暂时无法读取，请稍后重试。'},503)}
         }
-        if(req.url==='/api/checkpoints')return send(checkpoints?.status()??{warning:preview?'预览模式不执行监控':'节点监控未启动'});
+        if(req.url==='/api/checkpoints')return send({
+          ...(checkpoints?.status()??{warning:preview?'预览模式不执行监控':'节点监控未启动'}),
+          flowCoverage:flow?.status().coverage,decisionId:data.decisionId
+        });
         if(req.url==='/api/live'){
           const {phase,now,tape}=flow?.live()??{phase:'preview',now:clock(),tape:null};
           if(input?.sources===true){
@@ -136,7 +134,8 @@ if(build){
             const days=stage?.sectors?.map(row=>row.asOf).filter(Boolean).sort();
             return send({phase,now,close:data.date,updated:data.updated,total:data.stocks.length,
               unified:data.unified===1,traded:data.stocks.filter(s=>s.volume>0).length,revision:data.revision,sharedScan:sx?.market?.revision===data.revision,
-              sharedStage:stage?.revision===data.revision,flowAt:flow?.lastSample(),flowClose:flow?.status().close?.at,liveAt:tape?.at,scan:sx?.market?.day,provider:sx?.market?.source,
+              sharedStage:stage?.revision===data.revision,flowAt:flow?.lastSample(),flowClose:flow?.status().close?.at,
+              flowCoverage:flow?.status().coverage,liveAt:tape?.at,scan:sx?.market?.day,provider:sx?.market?.source,
               scanBusy:!!sx?.busy,daily:sx?.config.daily,notice:sx?.notice?.day,
               stage:stage?.asOf,covered:stage?.covered,groups:stage?.total,stageStep:job?.status?.step,
               stageFailed:job?.status?.failed,sectorStart:days?.[0],sectorEnd:days?.at(-1)});
@@ -229,7 +228,7 @@ if(build){
         return send(status());
       }
       if(req.url==='/api/update'&&req.method==='POST'&&req.headers['x-local']==='1'){
-        await check();await deliver();return send(status());
+        await check(true);await deliver();return send(status());
       }
       const simple=req.url.startsWith('/api/bars/');
       if(simple||req.url.startsWith('/api/stock/')){
@@ -252,7 +251,7 @@ if(build){
   const pointer=()=>revision([pathTo('data/active.json')],true);
   let lastPointer,syncing=false;
   setInterval(async()=>{
-    if(syncing||running)return;
+    if(syncing||check.busy())return;
     syncing=true;
     try{
       const key=await pointer();

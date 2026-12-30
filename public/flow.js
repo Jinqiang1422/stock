@@ -1,4 +1,8 @@
 let flowField='inflow',flowState=null;
+function flowCoverageText({samples,expected}){
+  if(samples==null)return '资金采样待核验';
+  return (samples<expected?'资金采样不足':'资金采样')+' '+samples+' / '+expected+' 次';
+}
 function flowPage(){
   $('#stale').innerHTML='';
   $('#content').innerHTML=`<div class="heading"><div class="line"><h1>主力资金</h1><span class="date">沪深京 A 股</span></div><a class="link" href="#picks">返回每日精选</a></div>
@@ -29,7 +33,14 @@ function flowTable(rows,closing=false){
 }
 function paintFlow(){
   const {active,warning}=flowState,s=flowState.snapshot||flowState.close,board=$('#flowBoard');
+  const coverage=flowState.coverage;
   $('#flowStatus').innerHTML=`<span>${s?.closing?'收盘资金榜 · 无盘中采样':active?'交易时段 · 每分钟采集':'非交易时段 · 暂停采集'}</span>${s?'　北京时间 '+s.at.replace('T',' ')+' · 有效报价 '+s.covered+' / '+s.total+' 只':''}${warning?'<p class="warning">'+esc(warning)+'</p>':''}`;
+  if(coverage){
+    const note=document.createElement('p');
+    note.className=coverage.samples===coverage.expected?'muted':'warning';
+    note.textContent=flowCoverageText(coverage)+' · 仅统计已结束的交易分钟，缺失时段不补算。';
+    $('#flowStatus').append(note);
+  }
   if(!s){board.innerHTML='<div class="surface empty">'+(active?'等待本交易日首轮有效行情':'今天暂无盘中记录')+'</div>';return}
   const rows=Object.values(s.tracked[flowField]);
   const top=rows.filter(r=>r.rank).sort((a,b)=>a.rank-b.rank),rest=rows.filter(r=>!r.rank).sort((a,b)=>b.hits-a.hits);
@@ -52,7 +63,8 @@ async function refreshFlow(){
     if(!response.ok)throw Error();
     const next=await response.json();
     if(!board.isConnected)return;
-    const changed=!flowState||next.day!==flowState.day||next.snapshot?.at!==flowState.snapshot?.at||next.close?.at!==flowState.close?.at||next.active!==flowState.active||next.warning!==flowState.warning;
+    const changed=!flowState||next.day!==flowState.day||next.snapshot?.at!==flowState.snapshot?.at||next.close?.at!==flowState.close?.at||
+      next.active!==flowState.active||next.warning!==flowState.warning||next.coverage?.expected!==flowState.coverage?.expected;
     flowState=next;
     if(changed)paintFlow();
   }catch{

@@ -7,7 +7,15 @@ export function tradingDay(day){
 }
 
 export const closeReadyAt='15:10';
+// Minute labels include both the opening and the final quote of each session.
+const windows=[[570,690],[780,900]];
+const minute=stamp=>Number(stamp.slice(11,13))*60+Number(stamp.slice(14,16));
 export function inSession(now){
-  const t=now.slice(11,16);
-  return tradingDay(now.slice(0,10))&&((t>='09:30'&&t<='11:30')||(t>='13:00'&&t<='15:00'));
+  const t=minute(now);
+  return tradingDay(now.slice(0,10))&&windows.some(([start,end])=>t>=start&&t<=end);
+}
+export function completedMinutes(now){
+  if(!tradingDay(now.slice(0,10)))return 0;
+  const t=minute(now);
+  return windows.reduce((sum,[start,end])=>sum+Math.max(0,Math.min(t,end+1)-start),0);
 }

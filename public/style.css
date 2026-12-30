@@ -1,5 +1,7 @@
 *{box-sizing:border-box}
 #liveInfo{margin-top:16px;color:var(--sub);font-size:12px;line-height:1.65}
+#dataHealth{margin-top:12px;color:var(--sub);text-align:left;font-size:13px;line-height:1.6;white-space:normal}
+#dataHealth:hover{color:var(--blue)}
 #liveInfo:not([hidden])+.market{margin-top:8px}
 .live-quote:not(:empty){display:block;font-size:12px;font-weight:500;margin-top:4px;font-variant-numeric:tabular-nums}
 .live-quote time{margin-left:6px;color:var(--sub)}

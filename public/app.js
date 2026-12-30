@@ -64,19 +64,32 @@ const validPlan=()=>!old()&&!db.incomplete&&!db.strategy.problem;
 function today(){
  const summary=db.picks.map(id=>`<button class="stocklink" data-action="stock" data-id="${id}">${name(id)}</button>`).join('');
  $('#content').innerHTML=top('今日',targetText+' · 交易计划')+homeOverview()+
-   `<section class="surface todayLinks"><div>${validPlan()?summary:''}<a href="#picks" class="link">${summary&&validPlan()?'查看交易计划':'进入选股'} →</a></div><a href="#holdings" class="link">持仓与盈亏 →</a></section>
+   `<button type="button" class="link" data-action="sources" id="dataHealth"></button>
+   <section class="surface todayLinks"><div>${validPlan()?summary:''}<a href="#picks" class="link">${summary&&validPlan()?'查看交易计划':'进入选股'} →</a></div><a href="#holdings" class="link">持仓与盈亏 →</a></section>
    ${pulseBrief()}<section class="surface checkpoints" id="checkpoints"></section>
    <details class="surface homeMore"><summary>政策与开仓时机</summary><div>${strategyBanner()}${policyPanel(db.strategy)}</div></details>`;
  showCheckpoints();
+ showHealth();
  void refreshSchedule();
+}
+function showHealth(state){
+ const notes=[db.date+' 收盘'+(db.incomplete||db.strategy.problem?'待核验':'')];
+ if(state?.decisionId&&state.decisionId!==db.decisionId)notes.push('决策已更新，请刷新');
+ if(db.strategy.unknown||db.strategy.policy?.missing?.length)notes.push('公告或政策待核验');
+ if(!online)notes.push('离线快照');
+ else if(state?.warning)notes.push('监控状态待核验');
+ if(state?.flowCoverage)notes.push(flowCoverageText(state.flowCoverage));
+ if(!db.backtestEnd)notes.push('暂无可用回测');
+ else if(db.backtestEnd<db.date)notes.push('回测截至 '+db.backtestEnd);
+ $('#dataHealth').textContent='数据检查 · '+notes.join(' · ')+'  →';
 }
 async function refreshSchedule(){
  const el=$('#checkpoints');
  if(!online||!el||view!=='home')return;
  try{
    const state=await api('checkpoints',{});
-   if(el.isConnected)showCheckpoints(state);
- }catch{if(el.isConnected)showCheckpoints({warning:'监控状态暂不可用'})}
+   if(el.isConnected){showCheckpoints(state);showHealth(state)}
+ }catch{if(el.isConnected){const failed={warning:'监控状态暂不可用'};showCheckpoints(failed);showHealth(failed)}}
 }
 setInterval(()=>{if(!document.hidden)void refreshSchedule()},15000);
 function dailyPicks(){
@@ -90,7 +103,7 @@ function dailyPicks(){
  if(validPlan()&&r.originalPicks){
    const names=ids=>ids.map(labelStock).join('、')||'空仓';
    const trial=(r.trialSectors||[]).map(s=>`${esc(s.sector)}近 5 日领先 ${fix(s.total)} 个百分点，${s.wins} 天跑赢市场，当日上涨占比 ${fix(s.breadth,1)}%`).join('。');
-   $('#selectionRules > div').insertAdjacentHTML('afterbegin',`<div id="dailyCompare" class="net-check"><h3>新旧精选对照</h3><p>低波动优先 · 上限 ${r.cap}% · ${names(db.picks)}<br>原版按评分 · 上限 ${r.originalCap??r.cap}% · ${names(r.originalPicks)}</p>${trial?`<p>${trial}。</p>`:''}<p>只跟踪新版信号。${db.tracking?.gap?'缺少上一交易日记录，跟踪从本期开始。':''}<a class="link" href="#test">比较组合回测</a></p></div>`);
+   $('#selectionRules > div').insertAdjacentHTML('afterbegin',`<div id="dailyCompare" class="net-check"><h3>新旧精选对照</h3><p>低波动优先 · 上限 ${r.cap}% · ${names(db.picks)}<br>原版按评分 · 上限 ${r.originalCap??r.cap}% · ${names(r.originalPicks)}</p>${trial?`<p>${trial}。</p>`:''}<p>只跟踪新版信号。${db.tracking?.gap?'上一交易日跟踪版本未核验，模拟跟踪从本期开始。':''}<a class="link" href="#test">比较组合回测</a></p></div>`);
  }
  const variant=r.robustPicks;
  if(validPlan()&&variant&&db.picks.join()!==variant.join()){
@@ -268,7 +281,8 @@ function portfolioView(b){
   const r=b.review?.summary;
   if(!r)return '';
   const rate=r.stopRecoveryRate==null?'—':fix(r.stopRecoveryRate,1)+'%';
-  return '<div class="review-summary"><div class="listhead"><h3>交易复盘摘要</h3><span class="muted">模拟成交后的有利、不利波动与止损路径</span></div>'+metricList([['平均最大有利波动',r.meanMfe==null?'—':pct(r.meanMfe)],['平均最大不利波动',r.meanMae==null?'—':pct(r.meanMae)],['止损后回到成本',r.recoveredAfterStop+' / '+r.stops+' 笔'],['止损后达到 +10%',String(r.targetAfterStop)+' 笔'],['止损后继续跌超 −10%',String(r.deepLossAfterStop)+' 笔'],['止损后恢复率',rate]])+'</div>';
+  const observed=r.observedStops,stopCount=n=>observed?n+' 笔':'—';
+  return '<div class="review-summary"><div class="listhead"><h3>交易复盘摘要</h3><span class="muted">持有期仅计可确认波动。止损 '+r.stops+' 笔，其中 '+observed+' 笔有后续交易日行情。</span></div>'+metricList([['平均最大有利波动',r.meanMfe==null?'—':pct(r.meanMfe)],['平均最大不利波动',r.meanMae==null?'—':pct(r.meanMae)],['止损后回到成本',stopCount(r.recoveredAfterStop+' / '+observed)],['止损后达到 +10%',stopCount(r.targetAfterStop)],['止损后跌至 −10% 或更低',stopCount(r.deepLossAfterStop)],['止损后恢复率',rate]])+'</div>';
 })()}
  ${metricList([['已平仓 / 盈利',`${b.trades.length} / ${b.wins} 笔`],[b.comparison?'跟踪退出占比':'止盈率',rate(b.hitRate)],['止损率',rate(b.stopRate)],['净盈利胜率',rate(b.winRate)]])}
  <p class="explain">${b.comparison?'触发跟踪退出':'按价格触发止盈'} ${b.hits} 笔，止损 ${b.stops} 笔，到期 ${b.timeout} 笔。扣费后净收益达到 10% 的有 ${b.trades.filter(t=>t.net>=10).length} 笔。期末持仓 ${b.open} 笔。${b.comparison?.current?.executed==null?`未成交 ${b.unfilled} 笔，仓位或资金限制 ${b.blocked} 笔，待执行 ${b.pending} 笔。`:''}按组合前一日收盘仓位配置沪深 300 的模拟收益为 ${pct(b.matched)}，其余资金计零息。平均仓位 ${rate(b.meanExposure)}，收盘空仓 ${b.flatDays} 天。缺失候选日线 ${b.missing} 条，持仓缺价 ${b.suspended} 次。</p>

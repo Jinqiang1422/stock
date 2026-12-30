@@ -47,7 +47,8 @@ async function showSources(){
     s.stage+lag(s.stage)+' · 成分股覆盖 '+s.covered+' / '+s.groups+' 个行业':'暂无有效记录';
   const rows=[
     ['盘中报价','东方财富 · 每分钟',s.liveAt?stamp(s.liveAt):s.phase==='active'?'等待有效报价':'当前未提供盘中报价'],
-    ['主力资金','东方财富 · 每分钟',s.flowClose?'仅盘后榜 · '+stamp(s.flowClose):stamp(s.flowAt)+lag(s.flowAt?.slice(0,10))],
+    ['主力资金','东方财富 · 每分钟',(s.flowClose?'仅盘后榜 · '+stamp(s.flowClose):stamp(s.flowAt)+lag(s.flowAt?.slice(0,10)))+
+      (s.flowCoverage?' · '+flowCoverageText(s.flowCoverage)+'（已结束的交易分钟）':'')],
     ['每日精选、AI 选股与投研',s.unified?'统一收盘快照 · 东方财富定股票池与估值，新浪核对量价':'旧版快照 · 等待收盘核验',s.close+' · '+s.total+' 只'+(s.traded?'，有成交 '+s.traded+' 只':'')+' · 更新于 '+stamp(s.updated)+(s.revision?' · 版本 '+s.revision.slice(0,8):'')],
     ['市场观察','主快照与历史截面',stamp(db.pulse?.date)+lag(db.pulse?.date)],
     ['形态扫描', (s.sharedScan?'知势快照 + '+s.provider+' 历史':s.provider||'等待行情')+(s.daily?' · 交易日 19:15':' · 手动'),stamp(s.scan)+lag(s.scan)+(s.scan&&!s.sharedScan?' · 未与当前收盘版核对':'')+(s.scanBusy?' · 扫描中':'')],

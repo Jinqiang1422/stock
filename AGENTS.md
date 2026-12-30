@@ -74,6 +74,15 @@
 
 提交前核对交易日、行情时点、代码与名称、数据单位、成本和盈亏合计、信号是否已确认、正式策略与研究假设是否分开、隐私和操作权限是否得到遵守。修正不一致后，仅提交最终结果及必要限制。
 
+### 回归检查
+
+| 需要保持的行为 | 对应测试 |
+| --- | --- |
+| 委托只在下一交易日有效，卖出后波动不计入持有期 | `model.test.mjs`、`review.test.mjs`、`strategy.test.mjs` |
+| 手动更新核验新估值，决策被撤销后旧限价和模拟委托失效 | `snapshots.test.mjs`、`runtime.test.mjs`、`checkpoints.test.mjs` |
+| 盘中名额共享，缺少总资产时额度待核验，暂估价继续复核，撤销交易不重复提醒 | `checkpoints.test.mjs`、`signals.test.mjs`、`portfolio.test.mjs`、`monitor.test.mjs` |
+| 资金采样缺口按交易时段展示，不用盘后行情补造 | `flow.test.mjs`、`ui/live.cjs` |
+
 ## 看板服务
 
 - 每次完成本项目的代码更新后，包括从 GitHub 拉取或合并新代码，都要重新启动本机看板服务。若服务未运行，直接启动。无需等待用户再次提醒。

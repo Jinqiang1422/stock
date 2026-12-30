@@ -1,7 +1,7 @@
 import {setTimeout as pause} from 'node:timers/promises';
 import {clock,pathTo} from './market.mjs';
 import {inSession,quotes} from './monitor.mjs';
-import {tradingDay,closeReadyAt} from './calendar.mjs';
+import {tradingDay,closeReadyAt,completedMinutes} from './calendar.mjs';
 import {readJson,saveJson} from './storage.mjs';
 
 const cache=pathTo('data/intraday-flow.json');
@@ -224,7 +224,11 @@ export async function createFlowMonitor({stocks,universeDate=()=>null,universeRe
     const current=snapshot?.day===day?snapshot:null;
     const late=active&&current&&!fresh(current.at,time);
     const close=!current&&closing?.day===day&&closing.revision===universeRevision()?closing:null;
-    return {active,day,snapshot:current,close,warning:attempt.startsWith(day)&&warning?warning:late?'数据已延迟，显示最近一次采集。':''};
+    const expected=completedMinutes(time);
+    const samples=Number.isInteger(current?.samples)&&current.samples>0?
+      current.samples-Number(current.at.slice(0,16)===time.slice(0,16)):null;
+    const coverage=expected?{samples,expected}:null;
+    return {active,day,snapshot:current,close,coverage,warning:attempt.startsWith(day)&&warning?warning:late?'数据已延迟，显示最近一次采集。':''};
   }
   // Never synthesize intraday observations when the service was offline.
   async function afterClose(data){
