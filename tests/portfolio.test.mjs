@@ -20,13 +20,36 @@ test('当日加仓与减仓按前一交易日持股计算，费用只扣一次�
 test('清仓当日仍计贡献，分次卖出归一轮，重新买入单列，按日内录入顺序回放',()=>{
   const entries=[entry('opening',prior,100,10),entry('sell',day,40,12,1),entry('sell',day,60,14,3)];
   const r=analyzePortfolio(book(entries),context);
+  assert.equal(r.dailyRealized,316);assert.equal(r.lines[0].dailyRealized,316);
   assert.equal(r.daily,116);assert.equal(r.lines[0].closed,true);assert.equal(r.topWeight,null);
   assert.equal(r.rounds[0].profit,316);assert.equal(r.rounds[0].count,3);assert.equal(r.rounds[0].fees,4);assert.ok(r.rounds[0].opening);
   const again=analyzePortfolio(book([...entries,entry('buy',day,100,15,2)]),context);
+  assert.equal(again.dailyRealized,316);assert.equal(again.lines[0].dailyRealized,316);
   assert.equal(again.daily,-86);assert.equal(again.rounds.length,1);assert.equal(again.toStop,0);
   assert.equal(again.lines[0].status,'已到止损线');
   const done=book([...entries,entry('buy',day,100,15,2),entry('sell','2026-12-17',100,14,2)]);
   assert.deepEqual(analyzePortfolio(done,context).rounds.map(x=>x.profit),[-104,316]);
+});
+test('当日实现按卖出日汇总各股净损益，区分历史卖出、剩余浮盈和当日市值变化',()=>{
+  const data=book([entry('buy','2026-12-14',200,10,2),entry('sell',prior,100,12,1),
+    entry('sell',day,50,11,1.22),entry('buy',prior,100,15,0,b),entry('sell',day,100,14,1.11,b)]);
+  const r=analyzePortfolio(data,context);
+  assert.equal(r.lines.find(x=>x.id===id).dailyRealized,48.28);
+  assert.equal(r.lines.find(x=>x.id===b).dailyRealized,-101.11);
+  assert.equal(r.dailyRealized,-52.83);
+  assert.equal(r.daily,-102.33);
+  assert.equal(data.summary.floating,149.5);
+  assert.equal(data.summary.realized,145.17);
+  assert.equal(data.summary.total,294.67);
+});
+test('当日实现无需估值或前收，无卖出为零，未补录的个股留空',()=>{
+  const data=book([entry('buy',prior,200,10),entry('sell',day,100,11,5)],{});
+  const r=analyzePortfolio(data,{...context,previous:new Map()});
+  assert.equal(r.daily,null);assert.equal(r.dailyRealized,95);
+  assert.equal(r.lines[0].dailyRealized,95);
+  const next=analyzePortfolio(data,{...context,day:'2026-12-17'});
+  assert.equal(next.dailyRealized,0);assert.equal(next.lines[0].dailyRealized,0);
+  assert.equal(analyzePortfolio({rows:[{id,qty:null}],trades:[]},context).lines[0].dailyRealized,null);
 });
 test('同业合并，按持股市值排序，已越线不抵消其他持仓的到线回撤',()=>{
   const r=analyzePortfolio(book([entry('buy',prior,100,10),entry('buy',prior,200,16,0,b)]),context);

@@ -60,18 +60,20 @@ export function closedRounds(trades){
 }
 
 export function analyzePortfolio({rows,trades},{day,previousDate,previous,sectors,sectorDate}){
-  const items=new Map(rows.map(p=>[p.id,{id:p.id,name:p.name,p,initial:p.qty,flow:0}]));
+  const items=new Map(rows.map(p=>[p.id,{id:p.id,name:p.name,p,initial:p.qty,flow:0,realized:0}]));
   // Undo this session's share changes, including sales leaving no current position.
   for(const t of trades){
     if(t.date!==day)continue;
-    if(!items.has(t.id))items.set(t.id,{id:t.id,name:t.name,initial:0,flow:0});
+    if(!items.has(t.id))items.set(t.id,{id:t.id,name:t.name,initial:0,flow:0,realized:0});
     const item=items.get(t.id),sign=t.side==='sell'?1:-1;
+    // Ledger P&L already includes allocated purchase costs and selling fees.
+    if(t.side==='sell')item.realized=Number.isFinite(t.pnl)?sum([item.realized,cents(t.pnl)],v=>v):null;
     if(t.side==='opening')item.opening=true;
     item.initial+=sign*t.qty;
     item.flow+=sign*cents(t.amount)-cents(t.fee);
   }
   const lines=[];
-  for(const {id,name,p,initial,flow,opening} of items.values()){
+  for(const {id,name,p,initial,flow,opening,realized} of items.values()){
     const current=p?p.value:0,prior=previous.get(id.slice(2));
     const priced=p?.mark?.date===day && Number.isFinite(current);
     let reason='';
@@ -86,7 +88,7 @@ export function analyzePortfolio({rows,trades},{day,previousDate,previous,sector
     const distance=priced&&level>0?100*(p.mark.price-level)/p.mark.price:null;
     const toStop=distance===null?null:yuan(Math.max(0,cents(current)-cents(level)*p.qty));
     lines.push({id,name,closed:!p,sector:sectors.get(id.slice(2))||null,value:priced?current:null,
-      pnl:yuan(net),reason,distance,toStop,locked:p?.qty!=null?p.qty-p.available:null,
+      pnl:yuan(net),dailyRealized:initial==null?null:yuan(realized),reason,distance,toStop,locked:p?.qty!=null?p.qty-p.available:null,
       status:!priced?'':p.mark.cached?'最近有效价暂估':p.mark.reference?'无成交参考':p.mark.price<=level?'已到止损线':p.mark.price>=p.upper?'已到止盈线':''});
   }
   lines.sort((a,b)=>(a.pnl??Infinity)-(b.pnl??Infinity));
@@ -102,7 +104,8 @@ export function analyzePortfolio({rows,trades},{day,previousDate,previous,sector
   const groups=[...bySector.values()].sort((a,b)=>b.value-a.value).map(g=>({...g,weight:100*g.value/value,value:yuan(g.value)}));
   const top=[...open].sort((a,b)=>b.value-a.value).slice(0,3);
   const total=sum(lines,x=>x.pnl===null?null:cents(x.pnl));
-  return {day,previousDate,sectorDate,lines,groups,value:yuan(value),daily:lines.length?yuan(total):null,
+  const dailyRealized=yuan(sum(items.values(),item=>item.realized));
+  return {day,previousDate,sectorDate,lines,groups,value:yuan(value),daily:lines.length?yuan(total):null,dailyRealized,
     topWeight:value>0?100*sum(top,x=>cents(x.value))/value:null,
     toStop:yuan(sum(open,x=>x.toStop===null?null:cents(x.toStop))),rounds:closedRounds(trades)};
 }

@@ -57,7 +57,7 @@ const profitText=n=>n>0?'+'+cashText(n):cashText(n);
 const tradeLabels={opening:'期初',buy:'买入',sell:'卖出'};
 const tradeLabel=t=>t.side==='buy'&&t.balance===t.qty?'建仓':tradeLabels[t.side];
 let tradeFilter='',tradeLimit=20;
-function holdingRow(p){
+function holdingRow(p,dailyRealized){
  const legacy=p.qty==null;
  const ratio=legacy?(p.mark?(p.mark.price/p.cost-1)*100:null):p.returnPct;
  const priced=p.mark?`${fix(p.mark.price)}<small>${p.mark.cached?'暂估 ':''}${p.mark.time||p.mark.date.slice(5)+(p.mark.reference?' 无成交参考':' 收盘')}</small>${p.mark.source?'<small>'+esc(p.mark.source)+'</small>':''}`:'—';
@@ -68,7 +68,8 @@ function holdingRow(p){
  <td data-label="每股成本">${p.cost}<small>${legacy?'':cashText(p.basis)+' 元'}</small></td>
  <td data-label="现价 / 市值">${priced}${!legacy&&p.value!=null?`<small>市值 ${cashText(p.value)}</small>`:''}</td>
  <td data-label="浮动盈亏"><b class="${color(p.floating)}">${profitText(p.floating)}</b>${ratio!=null?`<small class="${color(ratio)}">${pct(ratio)}</small>`:''}</td>
- <td data-label="已实现盈亏" class="${color(p.realized)}">${profitText(p.realized)}</td>
+ <td data-label="当日实现盈亏" class="${color(dailyRealized)}">${profitText(dailyRealized)}</td>
+ <td data-label="累计已实现盈亏" class="${color(p.realized)}">${profitText(p.realized)}</td>
  <td data-label="止盈 / 止损"><span class="up">${fix(p.upper)}</span><small class="down">${fix(p.lower)}</small></td>
  <td>${actions}</td></tr>`;
 }
@@ -114,7 +115,7 @@ function reviewLines(r){
  return `<p>按当日贡献从低到高排列 · 前收盘日 ${r.previousDate||'暂缺'} · 已扣已录税费${missing?' · '+missing+' 只数据不全，暂不合计':''}</p>
  <div class="prLine prHead"><span>股票 / 市值占比</span><span>当日贡献（元）</span><span>距止损线</span><span>到线回撤（元）</span></div>
  ${r.lines.map(x=>`<div class="prLine"><span><b>${esc(x.name)}</b><small>${x.closed?'当日清仓':weightText(x.weight)+' · '+esc(x.sector||'行业未知')}${x.locked?' · 锁定 '+x.locked+' 股':''}</small></span>
- <span class="${color(x.pnl)}">${profitText(x.pnl)}${x.reason?'<small>'+esc(x.reason)+'</small>':''}</span>
+ <span class="${color(x.pnl)}">${profitText(x.pnl)}${x.reason?'<small>'+esc(x.reason)+'</small>':''}<small>当日实现 <span class="${color(x.dailyRealized)}">${profitText(x.dailyRealized)}</span></small></span>
  <span>${x.distance==null?'—':weightText(Math.max(0,x.distance))}${x.status?'<small class="'+(x.distance<=0?'down':'up')+'">'+x.status+'</small>':''}</span>
  <span>${cashText(x.toStop)}</span></div>`).join('')||'<p>当天无持仓或成交。</p>'}
  <p>当日贡献 = 现市值 − 前收盘持股市值 + 卖出额 − 买入额 − 当日税费。未计分红送转。到线回撤按现价跌至原止损线估算，已达线的部分记 0，仍可能继续亏损。未考虑跳空、滑点与卖出限制。</p>`;
@@ -143,7 +144,7 @@ function portfolioPanel({review:r,reviewError}){
  <div>最大持仓${leaders.length?' · '+esc(leaders[0].name):''}<b>${weightText(leaders[0]?.weight)}</b></div>
  ${open.length>3?'<div>前三只合计占比<b>'+weightText(r.topWeight)+'</b></div>':'<div>最大已知行业'+(largestSector?' · '+esc(largestSector.name):'')+'<b>'+weightText(largestSector?.weight)+'</b></div>'}
  <div>到止损线回撤（元）<b>${open.length?cashText(r.toStop):'—'}</b></div></div>
- ${incomplete?'<p class="prNote">'+incomplete+' 只股票缺少当日计算数据，盈亏合计暂缺。展开盈亏明细查看原因。</p>':''}
+ ${incomplete?'<p class="prNote">'+incomplete+' 只股票缺少当日计算数据，当日盈亏合计暂缺。展开盈亏明细查看原因。</p>':''}
  <div class="prControl">${Object.entries(panes).map(([k,v])=>`<button data-pr="${k}" aria-expanded="${reviewTab===k}" aria-controls="prDetails">${v} ${reviewTab===k?'−':'+'}</button>`).join('')}</div>
  <div id="prDetails" ${content?'':'hidden'}>${content}</div></section>`;
 }
@@ -227,21 +228,33 @@ function paintPositions(){
  const mark={sent:'飞书已接收',failed:'发送失败，触发持续时重试',unknown:'未确认送达，请检查群消息'};
  const cached=rows.filter(p=>p.mark?.cached).length;
  const status=!rows.length?'暂无持仓':active?'有效报价 '+rows.filter(p=>p.quote).length+' / '+rows.length:'非监控时段';
+ const review=portfolio.review,day=review?.day;
+ const realizedById=new Map(review?.lines.map(x=>[x.id,x.dailyRealized]));
+ const stats=[
+   ['持仓市值',s.value,rows.length+' 只持仓'],
+   ['当日盈亏',review?.daily,day?day.slice(5)+' · 相对前收':'待核验'],
+   ['当日实现盈亏',review?.dailyRealized,day?day.slice(5)+' · 卖出含清仓':'待核验'],
+   ['浮动盈亏',s.floating,'剩余持股相对成本'],
+   ['累计已实现盈亏',s.realized,'历次卖出含当日'],
+   ['累计总盈亏',s.total,'浮动 + 累计已实现']
+ ];
  const markup=`<section class="surface pnlSummary"><div class="stats">
- ${[['持仓市值',s.value],['当日盈亏',portfolio.review?.daily],['浮动盈亏',s.floating],['累计已实现盈亏',s.realized],['累计总盈亏',s.total]].map(([label,n],i)=>`<div><span>${label}（元）</span><b class="${i?color(n):''}">${i?profitText(n):cashText(n)}</b></div>`).join('')}</div>
+ ${stats.map(([label,n,hint],i)=>`<div><span>${label}（元）</span><b class="${i?color(n):''}">${i?profitText(n):cashText(n)}</b><small>${esc(hint)}</small></div>`).join('')}</div>
  <div class="monitorLine"><span>${ico('chart',17)} ${status}${active&&lastCheck?' · '+esc(lastCheck.slice(11)):''}</span><span>每 15 秒检查 · 止盈 +10% / 止损 −5%</span><button class="link" data-action="feishu">飞书${bound?'已绑定':'未绑定'} ${ico('arrow',14)}</button></div></section>
  ${!active&&cached?'<p class="warning">'+cached+' 只仍用休市前报价暂估，持仓市值和盈亏待核验。</p>':''}
  ${s.missing||s.unpriced?`<p class="warning">${s.missing?s.missing+' 只原持仓待补录股数。':''}${s.unpriced?s.unpriced+' 只持仓暂无有效估值。':''}市值、浮动盈亏和总盈亏待数据齐全后显示。</p>`:''}
  ${!bound?'<p class="warning">飞书尚未绑定，无法发送持仓提醒。</p>':''}${warning&&active?`<p class="warning">${esc(warning)}${cached?`其中 ${cached} 只用 90 秒内最近有效价暂估盈亏。`:''}</p>`:''}
- <div class="surface list positionList"><div class="listhead"><h2>我的持仓 <span class="muted">${rows.length} 只</span></h2><span class="muted">手动记账 · 单位为元、股</span></div>
- ${!rows.length?`<div class="empty"><span class="signal blue">${ico('target',32)}</span><h2>${trades.length?'当前已清仓':'还没有登记持仓'}</h2><p>按已成交的价格和股数记账，自动计算成本、盈亏与提醒价。</p><button class="primary" id="firstPosition">登记买入</button></div>`:`<div class="scroll"><table><thead><tr><th>股票 / 最近买入</th><th>持有 / 可卖</th><th>每股成本</th><th>现价 / 市值</th><th>浮动盈亏</th><th>已实现盈亏</th><th>止盈 / 止损</th><th>操作</th></tr></thead><tbody>${rows.map(holdingRow).join('')}</tbody></table></div>`}</div>
+ <div class="surface list positionList holdingsTable"><div class="listhead"><h2>我的持仓 <span class="muted">${rows.length} 只</span></h2><span class="muted">${day?esc(day)+' · ':''}手动记账 · 元、股</span></div>
+ ${!rows.length?`<div class="empty"><span class="signal blue">${ico('target',32)}</span><h2>${trades.length?'当前已清仓':'还没有登记持仓'}</h2><p>按已成交的价格和股数记账，自动计算成本、盈亏与提醒价。</p><button class="primary" id="firstPosition">登记买入</button></div>`:`<div class="scroll"><table><thead><tr><th>股票 / 最近买入</th><th>持有 / 可卖</th><th>每股成本</th><th>现价 / 市值</th><th>浮动盈亏</th><th>当日实现盈亏</th><th>累计已实现盈亏</th><th>止盈 / 止损</th><th>操作</th></tr></thead><tbody>${rows.map(p=>holdingRow(p,realizedById.get(p.id))).join('')}</tbody></table></div>`}</div>
  ${observationPanel(rows)}
  ${portfolio.hasJournals?'<button class="link journalHistoryLink" data-history="">查看全部观察历史（含已清仓）</button>':''}
  ${portfolioPanel(portfolio)}
  ${signalPanel(rows,active,mark)}
  ${rows.length?`<section class="surface list positionList unlockBox"><div class="listhead"><h2>持仓解禁提醒</h2><span class="muted">未来 30 天</span></div>${unlockSummary(rows.map(p=>p.id))}</section>`:''}
  <details class="surface homeMore" id="ledgerDetails"><summary>交易明细 · ${trades.length} 笔</summary>${ledgerPanel(trades)}</details>
- <details class="surface homeMore" id="ledgerRules"><summary>记账与提醒规则</summary><div class="positionNotes"><p>按成交日期计算，同日按录入顺序。买入税费计入加权平均成本，卖出按比例结转成本并扣除卖出税费。累计总盈亏 = 已实现盈亏 + 浮动盈亏。未计未来卖出费用及分红送转。</p>
+ <details class="surface homeMore" id="ledgerRules"><summary>记账与提醒规则</summary><div class="positionNotes"><p>按成交日期计算，同日按录入顺序。买入税费计入加权平均成本，卖出按比例结转成本并扣除卖出税费。</p>
+ <p>浮动盈亏 = 剩余持股市值 − 剩余成本。当日实现盈亏只算所示交易日卖出的净盈亏，含已清仓股票。累计已实现盈亏包含历次卖出，已计入当日实现盈亏。</p>
+ <p>累计总盈亏 = 浮动盈亏 + 累计已实现盈亏。当日盈亏反映相对前收的资产变化，不能再加上当日实现盈亏。未计未来卖出费用及分红送转。</p>
  <p>优先按当日有效报价估值，午休和收盘后可使用该时段末的报价，缺失时使用标明日期的收盘价。仅盘中有效报价触发飞书提醒，每股每日每个方向一次。需保持联网并运行服务，短暂触价可能漏报。</p>
  <p>交易记录加密保存在本机。不会向券商下单，飞书提醒不包含股数或交易明细。</p></div></details>`;
  if(area.rendered!==markup){

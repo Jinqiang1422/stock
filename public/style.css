@@ -69,7 +69,9 @@ nav a.unread:before{content:"";position:absolute;right:-6px;top:22%;width:6px;he
 @media(min-width:761px) and (max-width:920px){nav{gap:12px;margin-left:15px}.tools{gap:6px}.search input{width:108px}.search kbd{display:none}}
 @media(max-width:760px){nav{gap:3px}nav a{font-size:13px}.study-grid{grid-template-columns:1fr}.lab-row,.lab-note,.lab h3,.bulletin,#filters{padding-inline:15px}.insight-text{margin-inline:15px}.lab-form{gap:8px}.lab-form input:not([type=checkbox]){width:155px}.lab .tabs button{padding:8px 10px}#filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 10px}#filters input[type=number]{width:100%}.lab td,.lab th{padding:12px 14px}.lab .stocklink{gap:5px}.lab-row .line{gap:6px}.lab small{display:block;margin-left:0}}
 @media(max-width:365px){nav a{font-size:12px}.lab .tabs button{padding:7px}.lab .tabs{padding-inline:8px}.lab .primary{padding-inline:13px}}
-.pnlSummary .stats{padding:22px 0}
+.pnlSummary .stats{grid-template-columns:repeat(6,minmax(0,1fr));padding:20px 0}
+.pnlSummary .stats small{display:block;margin-top:5px;color:var(--sub);font-size:12px}
+.pnlSummary .stats b{font-size:clamp(17px,1.55vw,21px);font-variant-numeric:tabular-nums}
 .prPanel{margin-top:16px;padding:18px 24px;overflow-wrap:anywhere}
 .prTop,.prControl{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;color:var(--sub);font-size:13px}
 .prTop h2{color:var(--ink);font-size:17px}.prTop strong{margin-left:auto}
@@ -88,7 +90,7 @@ nav a.unread:before{content:"";position:absolute;right:-6px;top:22%;width:6px;he
 .prPanel .prNote{font-size:13px;margin-bottom:12px;line-height:1.6;color:var(--sub)}
 @media(max-width:800px){.prPanel{padding:16px}.prStats{grid-template-columns:repeat(2,minmax(0,1fr))}.prStats b{font-size:17px}}
 @media(max-width:520px){.prControl button{padding:7px;font-size:12px}.prTop strong{margin-left:0}.prLine,.prGroup{font-size:12px;gap:5px}.prGroup{grid-template-columns:1.4fr .8fr 1fr}.prLine{grid-template-columns:1.15fr 1fr .85fr 1fr}.prPanel small{font-size:11px}}
-.pnlSummary .stats>div{padding:0 24px;min-width:0}
+.pnlSummary .stats>div{padding:0 clamp(12px,1.4vw,22px);min-width:0}
 .pnlSummary .stats>div+div{border-left:1px solid var(--line)}
 .pnlSummary b,.posPreview b{overflow-wrap:anywhere}
 .monitorLine,.monitorLine span{display:flex;align-items:center;gap:8px}
@@ -147,10 +149,23 @@ nav a.unread:before{content:"";position:absolute;right:-6px;top:22%;width:6px;he
 #posForm label .muted{font-size:12px;font-weight:400}
 .ledger .scroll .tradeReason td{border:0;padding-top:0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6;font-size:13px}
 .tradeReason .muted{margin-right:6px}
-@media(max-width:900px){
- .pnlSummary .stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 0;padding:18px 0}
+@media(min-width:901px) and (max-width:1200px){
+ .holdingsTable .scroll :is(th,td){padding-inline:7px}
+ .holdingsTable .scroll :is(th,td):first-child{padding-left:14px}
+ .holdingsTable .scroll :is(th,td):last-child{padding-right:14px}
+}
+@media(max-width:1050px){
+ .pnlSummary .stats{grid-template-columns:repeat(3,minmax(0,1fr));gap:18px 0;padding:18px 0}
  .pnlSummary .stats>div{padding:0 16px}
- .pnlSummary .stats>div:nth-child(3){border-left:0}
+}
+@media(min-width:601px) and (max-width:1050px){
+ .pnlSummary .stats>div:nth-child(4){border-left:0}
+}
+@media(max-width:600px){
+ .pnlSummary .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .pnlSummary .stats>div:nth-child(odd){border-left:0}
+}
+@media(max-width:900px){
  .monitorLine{padding:12px 16px;font-size:12px}
  .monitorLine span:nth-child(2){order:3;flex-basis:100%}
  .positionList .scroll{overflow:visible}
@@ -163,6 +178,8 @@ nav a.unread:before{content:"";position:absolute;right:-6px;top:22%;width:6px;he
  .positionList .scroll td:last-child{font-size:13px}
  .positionList td[data-label]:before{content:attr(data-label);display:block;color:var(--sub);font-size:12px;margin-bottom:4px}
  .positionList td button+button{margin-left:10px}
+ .holdingsTable .scroll tr td[data-label="止盈 / 止损"]{grid-column:1/-1;display:flex;gap:8px;align-items:center}
+ .holdingsTable td[data-label="止盈 / 止损"]:before,.holdingsTable td[data-label="止盈 / 止损"] small{margin:0;font-size:12px}
  .ledger td:nth-last-child(2){grid-column:1/-1}
  .ledger td:nth-last-child(2) small{display:inline;margin-left:12px}
  .ledger .scroll tr.tradeReason{display:block;border:0;padding-top:0}
@@ -548,8 +565,6 @@ dialog::backdrop{background:#07132966;backdrop-filter:blur(4px)}
  .positionList td:first-child .stocklink{font-weight:700}
 }
 
-@media(min-width:900px){.pnlSummary .stats{grid-template-columns:repeat(5,minmax(0,1fr))}}
-@media(max-width:899px){.pnlSummary .stats{grid-template-columns:repeat(2,minmax(0,1fr))}.pnlSummary .stats>div:last-child{grid-column:1/-1}}
 #portfolio+#checkpoints{margin-top:18px}
 
 .sx-head>div,.sx-status,.sx-meta,.sx-stocks,.sx-stocks>div,.sx-sources,.sx-ticker button{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
