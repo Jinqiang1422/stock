@@ -124,10 +124,9 @@ nav a.unread:before{content:"";position:absolute;right:-6px;top:22%;width:6px;he
 #observationForm label{display:block;font-size:13px;font-weight:600}
 .planFields{border:0;padding:0;margin:0;min-width:0}
 .planFields label{margin-top:14px}
-.holdingJournal{margin-top:18px}
-.holdingJournal .listhead{justify-content:space-between;flex-wrap:wrap;gap:6px}
-.holdingJournal article{display:grid;grid-template-columns:minmax(210px,1fr) minmax(0,2fr) auto;gap:16px;align-items:center;border-top:1px solid var(--line);padding:16px 24px}
-.holdingJournal small{display:block;font-size:12px;margin-top:5px;color:var(--sub)}
+.holdingsTable .holdingJournal td{border:0;padding-block:0 14px;white-space:normal}
+.observeLine{display:grid;grid-template-columns:minmax(200px,1fr) minmax(0,2fr) auto;align-items:center;gap:16px;padding:10px 14px;border-radius:9px;background:var(--soft);font-size:13px;line-height:1.6}
+.holdingsTable .observeActions button+button{margin:0}
 .observeSummary,#journalHistory article div,.observePlan{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;line-height:1.65}
 .observeActions,.observeChoice{display:flex;align-items:center;gap:14px;font-size:13px}
 .journalHistoryLink{margin:12px 0 0 auto;font-size:13px}
@@ -141,11 +140,6 @@ nav a.unread:before{content:"";position:absolute;right:-6px;top:22%;width:6px;he
 #journalHistory summary{cursor:pointer;font-size:14px;font-weight:600;padding:10px 0}
 #journalHistory article{border-top:1px solid var(--line);padding:12px 0;line-height:1.8}
 #journalHistory article summary{font-size:12px;color:var(--blue);padding:4px 0}
-@media(max-width:820px){
- .holdingJournal .listhead{padding:15px 16px;font-size:12px}
- .holdingJournal article{grid-template-columns:1fr;gap:9px;padding:14px 16px}
- .observeActions{justify-content:space-between}
-}
 #posForm label .muted{font-size:12px;font-weight:400}
 .ledger .scroll .tradeReason td{border:0;padding-top:0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6;font-size:13px}
 .tradeReason .muted{margin-right:6px}
@@ -178,6 +172,11 @@ nav a.unread:before{content:"";position:absolute;right:-6px;top:22%;width:6px;he
  .positionList .scroll td:last-child{font-size:13px}
  .positionList td[data-label]:before{content:attr(data-label);display:block;color:var(--sub);font-size:12px;margin-bottom:4px}
  .positionList td button+button{margin-left:10px}
+ .holdingsTable tr.holdingJournal{display:block;border:0;padding-top:0}
+ .holdingsTable .holdingJournal td{display:block;justify-self:stretch}
+ .observeLine{grid-template-columns:minmax(0,1fr);gap:6px;padding:10px 12px}
+ .observeActions{justify-content:space-between}
+ .observeActions button{padding-block:5px}
  .holdingsTable .scroll tr td[data-label="止盈 / 止损"]{grid-column:1/-1;display:flex;gap:8px;align-items:center}
  .holdingsTable td[data-label="止盈 / 止损"]:before,.holdingsTable td[data-label="止盈 / 止损"] small{margin:0;font-size:12px}
  .ledger td:nth-last-child(2){grid-column:1/-1}

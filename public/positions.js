@@ -161,20 +161,16 @@ function holdingPeriod(o){
  const days=o.plan?.days;
  return `已持有 ${o.held} 个交易日${days?' · 计划 '+days+' 日':''}${days&&o.held>=days?` <b class="up">${o.held===days?'到期复核':'超期 '+(o.held-days)+' 日'}</b>`:''}`;
 }
-function observationPanel(rows){
- if(!rows.length)return '';
- const pending=rows.filter(p=>!p.observation.today).length;
- return `<section class="surface holdingJournal"><div class="listhead"><h2>持仓观察</h2>
- <span class="muted">${portfolio.asOf.slice(0,10)} · ${pending?pending+' 只待记录':'今日已全部记录'}</span></div>
- ${rows.map(p=>{
-   const o=p.observation,d=o.today;
-   return `<article><div><b>${esc(p.name)}</b><small>${holdingPeriod(o)}</small></div>
-   <div class="observeSummary">${d?`<b class="${d.decision==='exit'?'up':'blue'}">${holdingDecision[d.decision]}</b> ${esc(d.reason)}`:
-     o.plan?`<span class="muted">买入理由</span> ${esc(o.plan.reason)}<br><span class="muted">认错条件</span> ${esc(o.plan.invalid)}`:'待补写买入理由、持有时间和认错条件'}
-   ${!d&&o.lastDate?`<small>上次记录 ${o.lastDate}</small>`:''}</div>
-   <div class="observeActions"><button class="blue" data-observe="${p.id}">${d?'修改今日观察':o.plan?'记录今日观察':'补写持仓计划'}</button>
-   ${o.count?`<button class="muted" data-history="${p.id}">历史 ${o.count}</button>`:''}</div></article>`;
- }).join('')}</section>`;
+function observationRow(p){
+ const o=p.observation,d=o.today;
+ const summary=d?`<b class="${d.decision==='exit'?'up':'blue'}">${holdingDecision[d.decision]}</b> ${esc(d.reason)}`:
+   o.plan?`<span class="muted">买入理由</span> ${esc(o.plan.reason)}<br><span class="muted">认错条件</span> ${esc(o.plan.invalid)}`:'待补写买入理由、持有时间和认错条件';
+ return `<tr class="holdingJournal"><td colspan="9"><div class="observeLine">
+ <div class="muted">${holdingPeriod(o)}${!d&&o.lastDate?`<small>上次记录 ${o.lastDate}</small>`:''}</div>
+ <div class="observeSummary">${summary}</div>
+ <div class="observeActions"><button class="blue" data-observe="${p.id}">${d?'修改今日观察':o.plan?'记录今日观察':'补写持仓计划'}</button>
+ ${o.count?`<button class="muted" data-history="${p.id}">历史 ${o.count}</button>`:''}</div>
+ </div></td></tr>`;
 }
 function editObservation(p){
  const {revision,asOf}=portfolio,date=asOf.slice(0,10),o=p.observation,d=o.today;
@@ -230,6 +226,8 @@ function paintPositions(){
  const status=!rows.length?'暂无持仓':active?'有效报价 '+rows.filter(p=>p.quote).length+' / '+rows.length:'非监控时段';
  const review=portfolio.review,day=review?.day;
  const realizedById=new Map(review?.lines.map(x=>[x.id,x.dailyRealized]));
+ const pending=rows.filter(p=>!p.observation.today).length;
+ const observationStatus=rows.length?` · ${portfolio.asOf.slice(0,10)===day?'今日':portfolio.asOf.slice(5,10)}观察${pending?' '+pending+' 只待记录':'已全部记录'}`:'';
  const stats=[
    ['持仓市值',s.value,rows.length+' 只持仓'],
    ['当日盈亏',review?.daily,day?day.slice(5)+' · 相对前收':'待核验'],
@@ -244,9 +242,8 @@ function paintPositions(){
  ${!active&&cached?'<p class="warning">'+cached+' 只仍用休市前报价暂估，持仓市值和盈亏待核验。</p>':''}
  ${s.missing||s.unpriced?`<p class="warning">${s.missing?s.missing+' 只原持仓待补录股数。':''}${s.unpriced?s.unpriced+' 只持仓暂无有效估值。':''}市值、浮动盈亏和总盈亏待数据齐全后显示。</p>`:''}
  ${!bound?'<p class="warning">飞书尚未绑定，无法发送持仓提醒。</p>':''}${warning&&active?`<p class="warning">${esc(warning)}${cached?`其中 ${cached} 只用 90 秒内最近有效价暂估盈亏。`:''}</p>`:''}
- <div class="surface list positionList holdingsTable"><div class="listhead"><h2>我的持仓 <span class="muted">${rows.length} 只</span></h2><span class="muted">${day?esc(day)+' · ':''}手动记账 · 元、股</span></div>
- ${!rows.length?`<div class="empty"><span class="signal blue">${ico('target',32)}</span><h2>${trades.length?'当前已清仓':'还没有登记持仓'}</h2><p>按已成交的价格和股数记账，自动计算成本、盈亏与提醒价。</p><button class="primary" id="firstPosition">登记买入</button></div>`:`<div class="scroll"><table><thead><tr><th>股票 / 最近买入</th><th>持有 / 可卖</th><th>每股成本</th><th>现价 / 市值</th><th>浮动盈亏</th><th>当日实现盈亏</th><th>累计已实现盈亏</th><th>止盈 / 止损</th><th>操作</th></tr></thead><tbody>${rows.map(p=>holdingRow(p,realizedById.get(p.id))).join('')}</tbody></table></div>`}</div>
- ${observationPanel(rows)}
+ <div class="surface list positionList holdingsTable"><div class="listhead"><h2>我的持仓 <span class="muted">${rows.length} 只${observationStatus}</span></h2><span class="muted">${day?esc(day)+' · ':''}手动记账 · 元、股</span></div>
+ ${!rows.length?`<div class="empty"><span class="signal blue">${ico('target',32)}</span><h2>${trades.length?'当前已清仓':'还没有登记持仓'}</h2><p>按已成交的价格和股数记账，自动计算成本、盈亏与提醒价。</p><button class="primary" id="firstPosition">登记买入</button></div>`:`<div class="scroll"><table><thead><tr><th>股票 / 最近买入</th><th>持有 / 可卖</th><th>每股成本</th><th>现价 / 市值</th><th>浮动盈亏</th><th>当日实现盈亏</th><th>累计已实现盈亏</th><th>止盈 / 止损</th><th>操作</th></tr></thead>${rows.map(p=>`<tbody aria-label="${esc(p.name)}">${holdingRow(p,realizedById.get(p.id))}${observationRow(p)}</tbody>`).join('')}</table></div>`}</div>
  ${portfolio.hasJournals?'<button class="link journalHistoryLink" data-history="">查看全部观察历史（含已清仓）</button>':''}
  ${portfolioPanel(portfolio)}
  ${signalPanel(rows,active,mark)}

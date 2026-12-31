@@ -64,6 +64,8 @@ const {join}=require('node:path');
   await p.fill('#posReason',entry);
   await submit('10','100','2026-12-14','5');
   await totals(['1,300.00','0.00','+295.00','0.00','+295.00']);
+  assert.match(await p.innerText('.holdingsTable h2'),/1 只待记录/);
+  assert.match(await p.innerText('.holdingsTable .observeSummary'),/认错条件 收盘跌破前低/);
   await click('[data-observe]');
   assert.equal(await p.inputValue('#planReason'),entry);
   assert.equal(await p.inputValue('#planInvalid'),'收盘跌破前低');
@@ -74,6 +76,7 @@ const {join}=require('node:path');
   await p.fill('#dailyReason','回踩有支撑 <观察> & 跟踪');
   await click('#observationForm .primary');
   await p.getByText('修改今日观察').waitFor();
+  assert.match(await p.innerText('.holdingsTable h2'),/已全部记录/);
   assert.match(await p.innerText('.holdingJournal'),/回踩有支撑 <观察> & 跟踪/);
   assert.match(await p.innerText('.holdingJournal'),/到期复核/);
   await click('[data-observe]');
@@ -172,6 +175,44 @@ const {join}=require('node:path');
   assert.match(await priceCell.innerText(),/新浪/);
   assert.match(await priceCell.innerText(),/10:00:02/);
   await click('[data-observe]');assert.match(await p.innerText('.observeFacts'),/新浪/);
+  await p.keyboard.press('Escape');
+  const other={id:'sz000001',name:'平安银行',close:11};
+  monitor=await createMonitor({storage:{load:async()=>null,save:async()=>{}},stocks:()=>[stock,other],
+    marketDate:()=>day,now:()=>day+'T18:00:00',bound:async()=>true});
+  for(const [revision,item] of [stock,other].entries()){
+    const plan={reason:item.name+'买入依据',days:2,invalid:'收盘跌破前低'};
+    const result=await monitor.request({op:'trade',revision,id:item.id,side:'buy',date:'2026-12-14',price:10,qty:100,reason:plan.reason,plan});
+    assert.equal(result.problem,undefined);
+  }
+  await p.reload();await p.locator('.holdingsTable h2').filter({hasText:'2 只待记录'}).waitFor();
+  assert.equal(await p.locator('[data-observe]').count(),2);
+  for(const item of [stock,other]){
+    const group=p.locator('.holdingsTable tbody').filter({has:p.locator('[data-buy="'+item.id+'"]')});
+    assert.equal(await group.locator('tr + .holdingJournal [data-observe]').getAttribute('data-observe'),item.id);
+    assert.ok((await group.innerText()).includes(item.name+'买入依据'));
+  }
+  await click('[data-observe="sz000001"]');
+  assert.equal(await p.inputValue('#planReason'),'平安银行买入依据');
+  await click('[value="hold"]');await p.fill('#dailyReason','量价稳定');await click('#observationForm .primary');
+  await p.locator('.holdingsTable h2').filter({hasText:'1 只待记录'}).waitFor();
+  assert.match(await p.innerText('.holdingJournal:has([data-observe="sh600000"])'),/浦发银行买入依据/);
+  assert.match(await p.innerText('.holdingJournal:has([data-observe="sz000001"])'),/量价稳定/);
+  await click('[data-history="sz000001"]');await p.locator('#journalHistory article').waitFor();
+  assert.doesNotMatch(await p.innerText('#journalHistory'),/浦发银行/);
+  await p.keyboard.press('Escape');
+  for(const width of [1280,390,360]){
+    await p.setViewportSize({width,height:830});
+    const boxes=await p.locator('.holdingsTable tbody:first-of-type tr').evaluateAll(rows=>rows.map(r=>r.getBoundingClientRect().width));
+    assert.ok(await p.locator('.observeLine').evaluateAll((items,w)=>items.every(el=>el.clientWidth>=w-52),boxes[0]),'观察区未铺满持仓行 '+width);
+    if(process.env.LEDGER_SCREEN_DIR)await p.locator('.holdingsTable').screenshot({path:join(process.env.LEDGER_SCREEN_DIR,'merged-'+width+'.png')});
+  }
+  await click('[data-observe="sh600000"]');await click('[value="exit"]');
+  await p.fill('#dailyReason','x'.repeat(200));await click('#observationForm .primary');
+  await p.locator('.holdingsTable h2').filter({hasText:'已全部记录'}).waitFor();
+  for(const width of [1280,1080,960,850,780,390,360]){
+    await p.setViewportSize({width,height:830});
+    assert.ok(await p.locator('.holdingsTable .scroll, .observeLine, .observeSummary').evaluateAll(items=>items.every(el=>el.scrollWidth<=el.clientWidth+1)),'观察内容溢出 '+width);
+  }
   assert.deepEqual(errors,[]);
   console.log('PASS: legacy entry, buy, add, sell, oversell guard, filters, corrections, close, undo, seven widths. All positions in memory.');
  }finally{await b.close()}
