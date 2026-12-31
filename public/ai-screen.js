@@ -1,3 +1,4 @@
+const {aiResearch,evidenceSlot,attachEvidence}=(()=>{
 async function aiResearch(seq,fill=false){
   const body=$('#labBody'),r=db.strategy;
   const status=old()?'历史观察 · 快照已过期':r.problem?'正式策略待核验':r.cap?'正式策略新仓上限 '+r.cap+'%':'正式策略暂停开仓';
@@ -8,7 +9,7 @@ async function aiResearch(seq,fill=false){
   const target=$('#aiReport');
   try{
     const result=await api('ai-screen',{date:db.date,fill});
-    if(!target.isConnected||seq!==labSequence)return;
+    if(!target.isConnected||!currentStudy(seq))return;
     const {counts:c,comparable,validation:v,model:m,stable}=result;
     target.innerHTML=`<div class="lab-row stage-tabs" role="group" aria-label="观察名单筛选">
       <button data-ai-mode="stable">双期确认</button><button data-ai-mode="base">原始排名</button></div>
@@ -32,7 +33,7 @@ async function aiResearch(seq,fill=false){
     for(const b of target.querySelectorAll('[data-ai-mode]'))b.onclick=()=>show(b.dataset.aiMode);
     show('stable');
   }catch(e){
-    if(!target.isConnected||seq!==labSequence)return;
+    if(!target.isConnected||!currentStudy(seq))return;
     target.innerHTML=`<p class="lab-note">${esc(e.message)} <button class="link" id="aiRetry">重试</button>
       ${e.message.includes('补齐')?'<button class="link" id="aiFill">联网补齐历史</button>':''}</p>`;
     $('#aiRetry').onclick=()=>aiResearch(seq);
@@ -116,3 +117,5 @@ function aiValidation(v){
     <div class="scroll"><table id="aiTrials"><thead><tr><th>信号日</th><th>起算日</th><th>截止日</th><th>双期名单</th><th>双期确认</th><th>原始名单</th><th>原始排名</th><th>低波动</th><th>池等权</th><th>沪深 300</th></tr></thead>
     <tbody>${[...v.trials].reverse().map(t=>`<tr><td>${t.date}</td><td>${t.entry}</td><td>${t.exit}</td><td>${t.stableIds.map(code).map(esc).join(' / ')||'—'}</td><td>${t.stable==null?'—':pct(t.stable)}</td><td>${t.ids.map(code).map(esc).join(' / ')}</td><td>${pct(t.top)}</td><td>${pct(t.lowVol)}</td><td>${pct(t.pool)}</td><td>${pct(t.benchmark)}</td></tr>`).join('')}</tbody></table></div></details></div>`;
 }
+return {aiResearch,evidenceSlot,attachEvidence};
+})();

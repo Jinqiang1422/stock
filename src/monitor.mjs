@@ -1,5 +1,5 @@
 import {tradingDay,following,inSession} from './calendar.mjs';
-import {clock} from './market.mjs';
+import {clock} from './runtime.mjs';
 import {trade,replay,valuePortfolio} from './ledger.mjs';
 import {observation,reconcileJournals,writeJournal} from './holding-journal.mjs';
 import {randomUUID} from 'node:crypto';
@@ -281,6 +281,21 @@ export async function createMonitor({storage,notify,bound,stocks,stockById=id=>s
       const existing=list.find(p=>p.id===input.id);
       if(input.revision!==revision && (input.revision!==undefined||['trade','correct','void','observe'].includes(input.op)))
         return {problem:'交易记录已更新，请关闭窗口刷新后再试。'};
+      if(input.op==='import'){
+        if(input.revision!==revision||!Array.isArray(input.items)||!input.items.length||list.length+input.items.length>maxMonitorPositions)return {problem:'请核对账本版本和数量（最多 30 只）'};
+        const next=[...list],entries=[...trades];let notes=journals,calculated;
+        try{
+          for(const item of input.items){
+            const stock=stockById(item.id);
+            if(!stock||next.some(p=>p.id===item.id)||book.accounts.has(item.id))throw Error('导入只支持没有交易历史的新股票，不能重复或覆盖持仓');
+            const entry=trade({...item,side:'opening',fee:0},stock,now().slice(0,10));
+            entries.push(entry);calculated=replay(entries);
+            const row={id:entry.id,name:stock.name,cost:calculated.accounts.get(entry.id).cost,bought:entry.date};
+            notes=writeJournal(notes,row,calculated,{plan:item.plan});next.push(row);
+          }
+        }catch(e){return {problem:e.message}}
+        await save(next,entries,calculated,true,notes);return {revision};
+      }
       if(input.op==='observe'){
         if(!existing)return {problem:'当前没有这只持仓，请刷新后再试'};
         let notes;

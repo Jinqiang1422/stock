@@ -1,4 +1,5 @@
-import {daily,json,pathTo} from './market.mjs';
+import {json} from './market-data.mjs';
+import {pathTo} from './runtime.mjs';
 import {adjusted,currentSignal} from './model.mjs';
 import {readJson,saveJson,digest} from './storage.mjs';
 import {accounts,cached,valuations} from './history.mjs';
@@ -77,9 +78,15 @@ export function technical(bars) {
   const change = count => bars.length > count ? 100*(close/bars.at(-count-1)[2]-1) : null;
   return {ma5,ma20,volRatio,change5:change(5),change20:change(20),change60:change(60)};
 }
+async function daily(stock,date){
+  const {candles,alignBars}=await import('./strategy.mjs');
+  const bars=await candles(stock.id,date);
+  if(bars.at(-1)?.[0]!==date)throw Error('缺少当日行情');
+  return adjusted(alignBars(bars,stock,date).slice(-280));
+}
 export async function barsFor(stock, market) {
   if(stock.traded===false)throw Error('当日无成交');
-  const bars = market.history[stock.id] ? adjusted(market.history[stock.id]) : await daily(stock.id,market.date,stock);
+  const bars = market.history[stock.id] ? adjusted(market.history[stock.id]) : await daily(stock,market.date);
   if (bars.at(-1)?.[0] !== market.date || Math.abs(bars.at(-1)[2]-stock.close) > .006) throw Error('日线收盘价不一致');
   return bars;
 }

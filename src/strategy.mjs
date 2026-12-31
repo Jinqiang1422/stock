@@ -4,7 +4,7 @@ import {closeReadyAt} from './calendar.mjs';
 import {rank,prepareRanking} from './model.mjs';
 import { accounts, cached, sessions, valuations, download, barKey } from './history.mjs';
 import {policyArchive,policyTiming,policyStudy} from './policy.mjs';
-import { json } from './market.mjs';
+import {json} from './market-data.mjs';
 
 export function regime(benchmark, breadth) {
   const last = benchmark.at(-1);

@@ -2,23 +2,33 @@ import {spawn} from 'node:child_process';
 import {existsSync} from 'node:fs';
 import {mkdir,mkdtemp,readFile,rm,stat,utimes} from 'node:fs/promises';
 import {createInterface} from 'node:readline';
-import {closeReadyAt} from './calendar.mjs';
-import {clock,pathTo} from './market.mjs';
+import {closeReadyAt,tradingDay} from './calendar.mjs';
+import {exclusive} from './local-lock.mjs';
+import {clock,pathTo} from './runtime.mjs';
 import {atomicWrite,readJson,saveJson} from './storage.mjs';
 
 const root=pathTo('data/aistock4a'),backend=root+'/upstream/backend';
 const python=root+'/venv/'+(process.platform==='win32'?'Scripts/python.exe':'bin/python');
-const available=()=>existsSync(python)&&existsSync(backend+'/main.py');
+let probe;
+function available(){
+  if(!existsSync(python)||!existsSync(backend+'/main.py')||!existsSync(root+'/store/raw/sectors_meta.json'))return false;
+  // An interrupted virtualenv install can leave python.exe but no packages.
+  return probe??=new Promise(resolve=>{
+    const child=launch(root+'/store',['-I','-c','import fastapi, uvicorn, apscheduler'],15000);
+    child.once('error',()=>resolve(false));
+    child.once('close',code=>resolve(code===0));
+  }).then(ok=>{if(!ok)probe=null;return ok});
+}
 const reader=dir=>file=>readJson(dir+'/'+file).catch(()=>null);
 const stockCode=/^(sh6|sz[03]|bj[498])\d{5}$/;
 
 // Pass OS essentials only. Model settings, if configured, belong to the upstream instance.
-function launch(store,args){
+function launch(store,args,timeout=1800000){
   const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>
     /^(path|systemroot|windir|temp|tmp|home|userprofile|appdata|localappdata|lang|comspec|pathext)$/i.test(key)));
   Object.assign(env,{ASTOCK_DATA_DIR:store,APP_PROFILE:'oss',STORAGE_READ:'files',PYTHONUTF8:'1',PYTHONUNBUFFERED:'1'});
   return spawn(python,args,{env,cwd:backend,windowsHide:true,stdio:['ignore','pipe','ignore'],
-    timeout:1800000});
+    timeout});
 }
 
 
@@ -109,7 +119,10 @@ async function names(store,stocks){
 }
 
 async function execute(store,module,args=[],progress){
-  const task=launch(store,module==='shared'?[pathTo('scripts/stage_market.py'),...args]:['-m',module,...args]);
+  const shared=module==='shared';
+  const command=shared?[pathTo('scripts/stage_market.py'),...args]:['-m',module,...args];
+  // The provider throttles the full universe; leave time for fallback quotes.
+  const task=launch(store,command,shared&&args[0]==='jobs.fetch_members'?3600000:1800000);
   createInterface({input:task.stdout}).on('line',line=>{
     const m=/^\[(\d+\/\d+)\]/.exec(line);
     if(m&&progress)progress(m[1]);
@@ -227,15 +240,15 @@ export function createAistock({market,positions,preview=false,dir=root,installed
         status.failed.push('收盘版本已变化，请重新更新');
         return;
       }
-      await saveJson(published,{...info,members:[...info.members],revision:snapshot.revision,updated:snapshot.updated});
+      await saveJson(published,{...info,failed:[...status.failed],members:[...info.members],revision:snapshot.revision,updated:snapshot.updated});
       await keepHistory(dir,work,snapshot.date).catch(()=>status.failed.push('缓存历史行情'));
     }finally{await rm(work,{recursive:true,force:true})}
   }
   return async input=>{
-    if(!installed())return {installed:false};
+    if(!await installed())return input.op==='summary'?null:{installed:false};
     const snapshot=market();
     const stamp=now();
-    const canRun=!preview&&stamp.slice(0,10)===snapshot.date&&stamp.slice(11,16)>=closeReadyAt;
+    const canRun=!preview&&tradingDay(snapshot.date)&&stamp.slice(0,10)===snapshot.date&&stamp.slice(11,16)>=closeReadyAt;
     if(input.op==='daily'){
       if(!canRun||status.running||checked===key(snapshot))return;
       checked=key(snapshot);
@@ -247,7 +260,12 @@ export function createAistock({market,positions,preview=false,dir=root,installed
       if(!status.running){
         checked=key(snapshot);
         status={running:true,step:'准备行情',failed:[]};
-        void update(snapshot).catch(()=>{
+        void exclusive(published,()=>update(snapshot)).catch(error=>{
+          if(error.code==='EADDRINUSE'){
+            checked=null;
+            status.failed.push('另一个进程正在更新阶段数据');
+            return;
+          }
           if(!status.failed.includes(status.step))status.failed.push(status.step);
         }).finally(()=>{
           status.running=false;status.step=null;cache=null;
@@ -269,8 +287,12 @@ export function createAistock({market,positions,preview=false,dir=root,installed
     const current=key(snapshot)===key(market())&&matches(snapshot,info);
     if(local)return !status.running&&current?info:null;
     if(!info)return {installed:true,status,canRun};
-    const {members,...data}=info;
-    const result={installed:true,status,canRun,data};
+    const {members,failed=[],...data}=info;
+    const issues=new Set([...failed,...status.failed]);
+    if(!data.radar?.rows?.length)issues.add('资金雷达');
+    if(!data.moves)issues.add('量能异动');
+    if(!data.first||!data.dragon)issues.add('擒龙与首板');
+    const result={installed:true,status:status.running?status:{...status,failed:[...issues]},canRun,data};
     if(input.personal===true&&current){
       const held=positions()?.map(p=>p.id)??null;
       const ids=new Set([...(held||[]),...(Array.isArray(input.watch)?input.watch:[])]);

@@ -4,17 +4,17 @@ import {pulseArchive,pulseSnapshot} from './pulse-store.mjs';
 import {digest,readJson,saveJson} from './storage.mjs';
 import {identify,commitView} from './publication.mjs';
 import {schedule} from './checkpoints.mjs';
-import {following} from './calendar.mjs';
+import {calendarThrough,following} from './calendar.mjs';
 import {adjusted,report} from './model.mjs';
 import {reviewArchive,archiveKeys} from './backtest.mjs';
 import {swingTrack} from './swing-track.mjs';
-import {pathTo} from './market.mjs';
+import {pathTo} from './runtime.mjs';
 
 const raw=file=>readFile(pathTo(file),'utf8');
 function publicData(d){
   const {date,updated,indices,strategy,history,analysis,picks,stocks}=d;
   const selected=obj=>Object.fromEntries(picks.map(id=>[id,obj[id]]));
-  return {revision:d.revision,decisionId:d.decisionId,viewId:d.viewId,date,updated,indices,strategy,incomplete:!!d.plan?.incomplete,schedule,targetDate:following(d.date).toISOString().slice(0,10),picks,history:Object.fromEntries(picks.map(id=>[id,adjusted(history[id])])),analysis:selected(analysis),stocks,verified:Object.keys(history).length,qualified:Object.values(analysis).filter(x=>x?.eligible).length};
+  return {revision:d.revision,decisionId:d.decisionId,viewId:d.viewId,date,updated,indices,strategy,incomplete:!!d.plan?.incomplete,schedule,calendarThrough,targetDate:following(d.date).toISOString().slice(0,10),picks,history:Object.fromEntries(picks.map(id=>[id,adjusted(history[id])])),analysis:selected(analysis),stocks,verified:Object.keys(history).length,qualified:Object.values(analysis).filter(x=>x?.eligible).length};
 }
 // Keep industry membership for evidence, without the full factor table for each stock.
 export function marketOverview({groups,stockWeights,sectors,...rest}){
@@ -28,7 +28,7 @@ export async function localTest(date){
   return test?.end<=date&&[2,3,4].includes(test.version)?test:null;
 }
 
-const scripts=['pulse','flow','sequoia','serenity','ai-screen','aistock4a','navigation','app','positions','research','live'];
+const scripts=['pulse','flow','sequoia','serenity','ai-screen','aistock4a','navigation','app','positions','research','imports','studio','live'];
 const assets=['index.html','style.css',...scripts.map(s=>s+'.js')].map(f=>'public/'+f);
 const sources=assets.map(pathTo);
 const json=value=>JSON.stringify(value).replaceAll('<','\\u003c');

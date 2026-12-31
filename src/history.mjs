@@ -1,7 +1,8 @@
 import {mkdir,readFile} from 'node:fs/promises';
 import {atomicWrite} from './storage.mjs';
 import { gzipSync, gunzipSync } from 'node:zlib';
-import { pathTo, json } from './market.mjs';
+import {pathTo} from './runtime.mjs';
+import {json} from './market-data.mjs';
 import {table, fields, financial} from './fundamentals.mjs';
 
 export const barKey=(id,end)=>(id.startsWith('bj')?'beijing':'raw')+'-'+end+'-'+id;

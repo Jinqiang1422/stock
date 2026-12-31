@@ -1,3 +1,4 @@
+const {serenityPage,leaveSerenity}=(()=>{
 // The device automation writes the journal. This view only reads it.
 function serenityTime(t){
   return new Date(Date.parse(t)+28800000).toISOString().slice(0,16).replace('T',' ');
@@ -138,3 +139,6 @@ function checkSerenity(){
 }
 setInterval(checkSerenity,60000);
 document.addEventListener('visibilitychange',checkSerenity);
+function leaveSerenity(){reloadSerenity=undefined}
+return {serenityPage,leaveSerenity};
+})();

@@ -2,7 +2,7 @@ import {createHash} from 'node:crypto';
 import {writeFile,unlink,stat} from 'node:fs/promises';
 import {join} from 'node:path';
 import {setTimeout as pause} from 'node:timers/promises';
-import {clock} from '../src/market.mjs';
+import {clock} from '../src/runtime.mjs';
 import {createQuoteService} from '../src/flow.mjs';
 import {position,inSession,evaluate,alertText} from '../src/monitor.mjs';
 import {sendTo,validConfig} from '../src/notify.mjs';

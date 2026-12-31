@@ -1,4 +1,4 @@
-import {clock} from './src/market.mjs';
+import {clock} from './src/runtime.mjs';
 import {report} from './src/model.mjs';
 import {buildText} from './src/notify.mjs';
 import {following} from './src/calendar.mjs';

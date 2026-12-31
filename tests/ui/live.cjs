@@ -16,11 +16,12 @@ const base='http://127.0.0.1:'+(process.env.PORT||5188);
     await p.route('**/api/**',route=>{
       const path=new URL(route.request().url()).pathname;
       const flowCoverage={samples:16,expected:31};
-      if(path==='/api/checkpoints')return route.fulfill({json:{flowCoverage}});
+      const archive={state:'gap',last:'2026-12-28',samples:0,count:1,missing:['2026-12-24']};
+      if(path==='/api/checkpoints')return route.fulfill({json:{flowCoverage,archive}});
       if(path==='/api/live'){
         const input=route.request().postDataJSON();
         if(input.sources)return route.fulfill({json:{now:at,close:'2026-12-28',total:5000,updated:at,
-          scan:'2026-12-25',provider:'tickflow',daily:true,flowCoverage,missing:['沪市份额']}});
+          scan:'2026-12-25',provider:'tickflow',daily:true,flowCoverage,archive,missing:['沪市份额']}});
         assert.deepEqual(Object.keys(input).filter(key=>key!=='at'),[]);
         return route.fulfill({json:state});
       }
@@ -34,6 +35,9 @@ const base='http://127.0.0.1:'+(process.env.PORT||5188);
     assert.match(await p.locator('.breadth').innerText(),/现价 · 1 只/);
     await p.locator('#dataHealth').filter({hasText:'资金采样不足 16 / 31 次'}).click();
     await p.locator('.source-row').first().waitFor();
+    assert.match(await p.locator('#dataHealth').innerText(),/研究信号缺档 1 个交易日/);
+    assert.match(await p.locator('#sourceList').innerText(),/缺档 1 个交易日（2026-12-24） · 最近归档 2026-12-28 · 0 条/);
+    assert.match(await p.locator('#sourceList').innerText(),/已核对至 2027-12-31/);
     assert.match(await p.locator('#sourceList').innerText(),/2026-12-25 · 早于主快照/);
     assert.match(await p.locator('#sourceList').innerText(),/资金采样不足 16 \/ 31 次/);
     await p.keyboard.press('Escape');

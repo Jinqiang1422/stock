@@ -1,12 +1,13 @@
+const {numberText,yoy,labelStock,api,study,monitorButton,learnButton,lab,metricList,studySymbol,currentStudy}=(()=>{
 let labTab='research', studyId, radarState, labSequence=0;
 const numberText=(n,suffix='')=>Number.isFinite(n)?fix(n)+suffix:'—';
 const yoy=n=>Number.isFinite(n)?pct(n):'—';
 const money=n=>Number.isFinite(n)?fix(n/1e8):'—';
 const labelStock=id=>lookup[id]?name(id):esc(id);
-async function api(part,input){
-  const linked=['evidence','ai-screen','research','pulse'].includes(part);
+async function api(part,input,signal){
+  const linked=['studio','evidence','ai-screen','research','pulse'].includes(part);
   if(linked)input={...input,date:db.date,revision:db.revision,decisionId:db.decisionId};
-  const r=await fetch('/api/'+part,{method:'POST',headers:{'X-Local':'1','Content-Type':'application/json'},body:JSON.stringify(input)});
+  const r=await fetch('/api/'+part,{signal,method:'POST',headers:{'X-Local':'1','Content-Type':'application/json'},body:JSON.stringify(input)});
   const data=await r.json();
   if(!r.ok)throw Error(data.problem||'暂时无法读取，请稍后重试。');
   if(linked&&(data.revision!==db.revision||data.decisionId!==db.decisionId)||data.date&&data.date!==db.date)throw Error('收盘数据已更新，请刷新页面。');
@@ -40,46 +41,8 @@ function bindSymbol(action){
     action((exact||list[0]).id);input.value='';
   };
 }
-let unlockKey="",unlockData,unlockPending,unlockExpiry=0;
-function loadUnlocks(){
-  if(unlockPending)return unlockPending;
-  const today=cnClock().slice(0,10);
-  if(unlockData?.start===today&&Date.now()<unlockExpiry)return Promise.resolve();
-  unlockData=null;
-  const key=unlockKey;
-  unlockPending=api('unlocks',{}).then(data=>{
-    if(key!==unlockKey)return;
-    unlockData=data;unlockExpiry=Date.now()+(data.stale?60000:300000);
-  }).catch(()=>{
-    if(key!==unlockKey)return;
-    unlockData={start:today,failed:true};unlockExpiry=Date.now()+60000;
-  }).finally(()=>{if(key===unlockKey)unlockPending=null});
-  return unlockPending;
-}
-function unlockNote(){
-  const d=unlockData;
-  if(!d)return '正在核对限售股解禁安排…';
-  if(d.failed||!d.updated||!d.end)return '解禁数据暂不可用，请稍后重试。';
-  return `${d.stale?'更新失败，显示缓存 · ':''}${esc(d.start)} 至 ${esc(d.end)} · ${esc(d.source)} ${esc(d.updated.slice(11,16))} · 占比按解禁前流通市值计算`;
-}
-function unlockPercent(e){
-  return e.percent==null?'待核实':e.percent>0&&e.percent<0.01?'&lt;0.01%':fix(e.percent)+'%';
-}
-function unlockBrief(e){return esc(e.day.slice(5))+' · '+unlockPercent(e)}
-function unlockShares(e){
-  if(e.shares==null)return '待核实';
-  return e.shares>=1e8?fix(e.shares/1e8)+' 亿股':e.shares>=10000?fix(e.shares/10000)+' 万股':e.shares+' 股';
-}
-function unlockSource(e){
-  return `<a href="https://data.eastmoney.com/dxf/q/${code(e.id)}.html" target="_blank" rel="noopener noreferrer">核对批次 ↗</a>`;
-}
-function unlockSummary(ids){
-  const rows=unlockData?.events?.filter(e=>ids.includes(e.id));
-  const text=rows?.map(e=>`<div class="unlockLine"><b>${labelStock(e.id)}</b><time>${esc(e.day)}</time><span>${unlockShares(e)} · ${unlockPercent(e)}</span><span>${esc(e.type)}</span>${unlockSource(e)}</div>`).join('');
-  const none=rows&&!rows.length&&unlockData.updated&&!unlockData.stale?'本期未查到匹配的解禁安排。':'';
-  return `${text||''}<p class="lab-note">${none}${unlockNote()}${rows?.length?'。解禁不代表股东会卖出。':''}</p>`;
-}
-function lab(){
+function lab(page='lab'){
+  labTab=page==='lab'?'research':page;
   const seq=++labSequence;
   $('#content').innerHTML=top(pages[labTab==='research'?'lab':labTab],'')+'<section class="surface list lab"><div id="labBody"></div></section>';
   if(!online){$('#labBody').innerHTML='<p class="lab-note">双击「启动看板.cmd」使用联网投研、盯盘和筛选。</p>';return}
@@ -111,7 +74,7 @@ function studyReport(r){
   const metrics=metricList([[s.traded===false?'无成交参考价（元）':'收盘价（元）',fix(s.close)],['滚动市盈率',numberText(v?.pe,' 倍')],['近 20 日涨跌幅',yoy(t?.change20)],['近 60 日涨跌幅',yoy(t?.change60)]]);
   const statements=financials.slice(0,5).map(row=>`<tr><td>${esc(row.period)}</td><td>${money(row.revenue)}</td><td>${yoy(row.revenueGrowth)}</td><td>${money(row.profit)}</td><td>${yoy(row.growth)}</td><td>${numberText(row.gross,'%')}</td><td>${numberText(row.cashPerShare)}</td></tr>`).join('');
   const news=notices?.slice(0,5).map(n=>`<div class="bulletin"><time>${esc(n.date)}</time>${n.url?`<a href="${esc(n.url)}" target="_blank" rel="noopener noreferrer">${esc(n.title)}</a>`:esc(n.title)}</div>`).join('');
-  return `<div class="lab-row"><div class="line"><h2>${name(s.id)}</h2>${fullCode(s.id)}${star(s.id)}</div><div class="lab-shortcuts"><button class="link" data-action="stock" data-id="${s.id}">查看日线</button>${monitorButton(s.id)}</div></div>
+  return `<div class="lab-row"><div class="line"><h2>${name(s.id)}</h2>${fullCode(s.id)}${star(s.id)}</div><div class="lab-shortcuts"><a class="link" href="#desk-report-${s.id}">决策报告与多空复核 →</a><button class="link" data-action="stock" data-id="${s.id}">查看日线</button>${monitorButton(s.id)}</div></div>
     ${metrics}<div class="insight-text">${r.insights.map(esc).join(' ')||'部分数据暂缺，请稍后重试。'}</div>
     <h3>财报对比 <small>年初至报告期末累计 · 金额单位亿元</small></h3>
     ${f?`<div class="scroll"><table><thead><tr><th>报告期</th><th>营收</th><th>营收同比</th><th>归母净利</th><th>净利同比</th><th>毛利率</th><th>每股经营现金流（元）</th></tr></thead><tbody>${statements}</tbody></table></div>`:'<p class="lab-note">财务数据暂缺</p>'}
@@ -164,3 +127,6 @@ if(online){
   document.addEventListener('visibilitychange',checkRadar);
   setInterval(checkRadar,30000);
 }
+const studySymbol=()=>studyId,currentStudy=seq=>seq===labSequence;
+return {numberText,yoy,labelStock,api,study,monitorButton,learnButton,lab,metricList,studySymbol,currentStudy};
+})();

@@ -139,3 +139,35 @@ test('去重后保留较新破位，卖点不要求 A/B 评级，未入池个股
   assert.equal(s.focus[0].stop,null);
   assert.ok(s.members.has('sz000001'));
 });
+
+test('阶段任务互斥且发布后仍显示未完成的数据源，真实空列表不算缺失',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'zhishi-stage-lock-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const hold=Promise.withResolvers(),started=Promise.withResolvers();
+  const snapshot={date:day,plan:{close:100},stocks:example()[5],revision:'same'};
+  let calls=0;
+  const opts={dir,installed:()=>true,now:()=>day+'T16:00:00',market:()=>snapshot,
+    refresh:async (s,status,work)=>{
+      calls++;started.resolve();await hold.promise;
+      await writeStage(work);status.failed.push('行业日线');
+      await mkdir(join(work,'screener'));
+      await writeFile(join(work,'screener',day+'.json'),JSON.stringify({date:day,items:[]}));
+    }};
+  const a=createAistock(opts),b=createAistock(opts);
+  async function idle(job){
+    for(let i=0;i<200;i++){
+      const r=await job({op:'status'});if(!r.status.running)return r;
+      await wait(5);
+    }
+    assert.fail('更新超时');
+  }
+  await a({op:'refresh'});await started.promise;
+  try{
+    await b({op:'refresh'});
+    assert.match((await idle(b)).status.failed.join('、'),/另一个进程/);
+    assert.equal(calls,1);
+  }finally{hold.resolve();await idle(a)}
+  const {data,status}=await createAistock(opts)({op:'status'});
+  assert.equal(data.revision,'same');assert.ok(status.failed.includes('行业日线'));
+  assert.ok(status.failed.includes('资金雷达'));assert.ok(!status.failed.includes('量能异动'));
+});

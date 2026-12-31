@@ -1,3 +1,4 @@
+const {sequoiaPage}=(()=>{
 const sxRules={
   ma_volume:'5 日均线上穿 20 日均线，成交量超过 20 日均量的 1.5 倍。',
   turtle:'收盘突破此前 20 日最高价，成交额超 1 亿元，收阳且较昨日上涨。优先按流通市值降序。',
@@ -105,3 +106,5 @@ function sequoiaPage(){
   }
   void request();
 }
+return {sequoiaPage};
+})();

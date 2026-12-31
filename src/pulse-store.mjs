@@ -2,7 +2,7 @@ import {digest,readJson,saveJson,stockId as symbol} from './storage.mjs';
 import {revision} from './snapshots.mjs';
 import {readReplay,valuations,sessions} from './history.mjs';
 import {periods,accountKey} from './fundamentals.mjs';
-import {pathTo} from './market.mjs';
+import {pathTo} from './runtime.mjs';
 import {crossSection,observe,health,outcome} from './pulse.mjs';
 
 const archivePath=date=>pathTo(`data/pulse-${date}.json`);

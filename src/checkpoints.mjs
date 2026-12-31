@@ -1,5 +1,5 @@
 import {following,tradingDay,inSession,closeReadyAt} from './calendar.mjs';
-import {clock} from './market.mjs';
+import {clock} from './runtime.mjs';
 import {quotes,evaluate,reviewDate} from './monitor.mjs';
 import {indicators,signalForPosition,fiveMinuteBars} from './signals.mjs';
 import {maxStrategyPositions,riskGate} from './risk.mjs';

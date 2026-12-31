@@ -1,6 +1,6 @@
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
-import {clock,pathTo} from './market.mjs';
+import {clock,pathTo} from './runtime.mjs';
 
 async function akshare(start,end){
   const python=pathTo(process.platform==='win32'?'.venv/Scripts/python.exe':'.venv/bin/python');

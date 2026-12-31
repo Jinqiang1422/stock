@@ -15,11 +15,15 @@ python = env / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 if sys.version_info < (3, 11):
     sys.exit("Requires Python 3.11+")
 root.mkdir(parents=True, exist_ok=True)
-if not source.exists():
+if not source.exists() or not any(source.iterdir()):
     subprocess.run(["git", "init", str(source)], check=True)
+if not (source / ".git").is_dir():
+    sys.exit("Unexpected AIStock4A directory. Keep local files and check the upstream folder.")
+probe = subprocess.run(["git", "rev-parse", "--verify", "--quiet", "HEAD"], cwd=source, capture_output=True)
+if probe.returncode and not any(p.name != ".git" for p in source.iterdir()):
     subprocess.run(["git", "fetch", "--depth=1", URL, REVISION], cwd=source, check=True)
     subprocess.run(["git", "checkout", "--detach", REVISION], cwd=source, check=True)
-head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=source, text=True).strip()
+head = subprocess.run(["git", "rev-parse", "--verify", "--quiet", "HEAD"], cwd=source, text=True, capture_output=True).stdout.strip()
 if head != REVISION:
     sys.exit("Unexpected checkout. Keep local work and move data/aistock4a/upstream aside before retrying.")
 if not python.exists() or subprocess.run([str(python), "-V"]).returncode:

@@ -1,5 +1,6 @@
 import {setTimeout as pause} from 'node:timers/promises';
-import {clock,pathTo,sinaBody} from './market.mjs';
+import {clock,pathTo} from './runtime.mjs';
+import {sinaBody} from './market-data.mjs';
 import {inSession,quotes,quoteMaxAge} from './monitor.mjs';
 import {tradingDay,closeReadyAt,completedMinutes} from './calendar.mjs';
 import {readJson,saveJson} from './storage.mjs';

@@ -1,7 +1,6 @@
 import {mkdir,readFile} from 'node:fs/promises';
-import {createServer} from 'node:net';
-import {setTimeout as wait} from 'node:timers/promises';
-import {pathTo} from './market.mjs';
+import {exclusive} from './local-lock.mjs';
+import {pathTo} from './runtime.mjs';
 import {atomicWrite,digest,hashBytes,readJson,saveJson} from './storage.mjs';
 
 const file=name=>pathTo('data/'+name);
@@ -61,26 +60,6 @@ export async function current({allowEmpty=false}={}){
 }
 export const readMarket=async()=>(await current()).market;
 
-// A local pipe is released by the OS even if a publisher exits mid-commit.
-const key='zhishi-'+digest(active.toLowerCase()).slice(0,24);
-const pipe=process.platform==='win32'?'\\\\.\\pipe\\'+key:'\0'+key;
-async function exclusive(run){
-  const lock=createServer(s=>s.destroy());
-  for(let n=0;;n++){
-    try{
-      await new Promise((resolve,reject)=>{
-        lock.once('error',reject);
-        lock.listen(pipe,()=>{lock.off('error',reject);resolve()});
-      });
-      break;
-    }catch(e){
-      if(e.code!=='EADDRINUSE'||n>=100)throw e;
-      await wait(50);
-    }
-  }
-  try{return await run()}finally{lock.close()}
-}
-
 // Keep yesterday's published identity across today's retries and same-day revisions.
 function swingIdentity({date,revision,decisionId,swingDigest}){
   return {date,revision,decisionId,swingDigest};
@@ -103,7 +82,7 @@ export async function commitView(data,html,expected){
   const contents=JSON.stringify(market);
   const folder='versions/'+hashBytes(contents);
   const next={date,updated,revision,decisionId,viewId,marketFile:folder+'/market.json'};
-  return exclusive(async()=>{
+  return exclusive(active,async()=>{
     let old=await readJson(active).catch(()=>null),recovered=false;
     if(!old||old.viewId!==expected||old.marketFile!==next.marketFile||old.revision!==revision||old.decisionId!==decisionId||old.date!==date){
       ({manifest:old,recovered}=await current({allowEmpty:expected===null}));
@@ -137,5 +116,5 @@ export async function commitView(data,html,expected){
     data.exportPending=results.some(r=>r.status==='rejected');
     if(data.exportPending)console.warn('部分导出失败，已保留当前版本，待重新构建。');
     return data;
-  });
+  },100);
 }

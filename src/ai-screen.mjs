@@ -1,7 +1,7 @@
 import {Worker, workerData, parentPort, isMainThread} from 'node:worker_threads';
 import {readReplay, sessions, valuations} from './history.mjs';
 import {shortlistForDate, loadReports, reportKeys} from './strategy.mjs';
-import {pathTo} from './market.mjs';
+import {pathTo} from './runtime.mjs';
 import {readJson,saveJson,digest} from './storage.mjs';
 import {revision} from './snapshots.mjs';
 

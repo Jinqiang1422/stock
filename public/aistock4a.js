@@ -1,3 +1,4 @@
+const {stagePage}=(()=>{
 let stageTab='buy',stageTimer,stageQuery='';
 async function stagePage(){
   clearTimeout(stageTimer);
@@ -32,6 +33,7 @@ async function stagePage(){
       const alerts=[
         stale&&`阶段快照 ${data.asOf} 与知势 ${db.date} 不同日，不展示跨日匹配。`,
         unmatched&&'阶段数据与本次收盘版本未匹配，仅展示原结果。更新后再核对持仓和自选。',
+        data&&data.total>data.sectors.length&&(data.total-data.sectors.length)+' 个行业缺少有效指数日线。',
         delay.length&&`${delay.length} 个行业指数仍为 ${range[0]}${range.length>1?' 至 '+range.at(-1):''} 历史数据。`,
         status.failed.length&&'未完成 · '+status.failed.join('、'),
       ].filter(Boolean);
@@ -134,3 +136,5 @@ async function stagePage(){
   };
   await update();
 }
+return {stagePage};
+})();

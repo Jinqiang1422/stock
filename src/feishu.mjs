@@ -3,7 +3,7 @@ import {validConfig,buildText,due,sendTo} from './notify.mjs';
 import {atomicWrite} from './storage.mjs';
 import {readFile,unlink} from 'node:fs/promises';
 import {join} from 'node:path';
-import {clock,pathTo} from './market.mjs';
+import {clock,pathTo} from './runtime.mjs';
 export * from './notify.mjs';
 
 // The encrypted blob is tied to the current Windows user. Never give it to the browser.

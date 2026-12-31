@@ -42,21 +42,23 @@ function top(title,sub,actions=''){
  return `<div class="heading"><div class="line"><h1>${title}</h1>${sub?`<span class="date">${ico('calendar',16)} ${sub}</span>`:''}</div><div class="line controls">${actions}<button class="stamp" data-action="sources" title="数据来源与更新 · ${esc(db.updated||db.date)}"><b></b>${db.date.slice(5)} 收盘</button><button data-action="refresh" aria-label="刷新行情" title="刷新行情" class="iconbtn refresh" ${updating?'disabled':''}>${ico('refresh',17)}</button><span class="sep"></span><button class="method" data-action="method">${ico('book',16)} 选股逻辑</button></div></div>`;
 }
 function render(){
+  leaveStudio();
   observer.disconnect();
-  reloadSerenity=undefined;
+  leaveSerenity();
   renderedAt=cnClock().slice(0,10)+'-'+old();
   const requested=location.hash.slice(1)||new URLSearchParams(location.search).get('view');
-  const page=selectPage(requested);
-  labTab=page==='lab'?'research':page;
+  const desk=deskRoute(requested);
+  const page=selectPage(desk?.parent??requested,desk);
   view=['lab','ai','radar'].includes(page)?'lab':page;
   $('#stale').innerHTML=old()?`<p class="warning">当前为 ${db.date} 历史快照，参考价已过期。${online?'请刷新行情获取新分析。':'请运行启动脚本更新行情。'}</p>`:'';
   $('#market').hidden=!['home','pulse'].includes(view);
+  if(desk){view='desk';$('#market').hidden=true;void studioPage(desk);return}
   if(view==='stage'){stagePage();return}
   if(view==='sequoia'){sequoiaPage();return}
   if(view==='serenity'){serenityPage();return}
   if(view==='flow'){flowPage();return}
   if(view==='pulse'){pulsePage();return}
-  if(view==='lab'){lab();return}
+  if(view==='lab'){lab(page);return}
   if(view==='holdings'){holdings();return}
   if(view==='home')today(); else if(view==='picks')dailyPicks(); else if(view==='watch')watch(); else test();
 }
@@ -65,12 +67,24 @@ function today(){
  const summary=db.picks.map(id=>`<button class="stocklink" data-action="stock" data-id="${id}">${name(id)}</button>`).join('');
  $('#content').innerHTML=top('今日',targetText+' · 交易计划')+homeOverview()+
    `<button type="button" class="link" data-action="sources" id="dataHealth"></button>
-   <section class="surface todayLinks"><div>${validPlan()?summary:''}<a href="#picks" class="link">${summary&&validPlan()?'查看交易计划':'进入选股'} →</a></div><a href="#holdings" class="link">持仓与盈亏 →</a></section>
+   <section class="surface todayLinks"><div>${validPlan()?summary:''}<a href="#picks" class="link">${summary&&validPlan()?'查看交易计划':'进入选股'} →</a></div><a href="#desk-heat" class="link">热点与情绪 →</a><a href="#holdings" class="link">持仓与盈亏 →</a></section>
    ${pulseBrief()}<section class="surface checkpoints" id="checkpoints"></section>
    <details class="surface homeMore"><summary>政策与开仓时机</summary><div>${strategyBanner()}${policyPanel(db.strategy)}</div></details>`;
  showCheckpoints();
  showHealth();
  void refreshSchedule();
+}
+function archiveText(a,detail=false){
+ if(!a)return '';
+ const info=[];
+ if(a.state==='failed')info.push('归档失败，将自动重试'+(detail?' · '+(a.failedAt||'').replace('T',' '):''));
+ if(a.state==='unverified')info.push('基准交易日待核验');
+ if(a.state==='pending')info.push('收盘待核验，暂未归档');
+ if(a.count)info.push('缺档 '+a.count+' 个交易日'+(detail?'（'+(a.count>10?'最近 10 日：':'')+a.missing.join('、')+'）':''));
+ if(detail&&a.last)info.push('最近归档 '+a.last+' · '+a.samples+' 条');
+ if(detail&&a.state==='preview')info.push('预览模式不写入');
+ if(detail&&a.state==='checking')info.push('正在核对');
+ return info.join(' · ');
 }
 function showHealth(state){
  const notes=[db.date+' 收盘'+(db.incomplete||db.strategy.problem?'待核验':'')];
@@ -78,6 +92,9 @@ function showHealth(state){
  if(db.strategy.unknown||db.strategy.policy?.missing?.length)notes.push('公告或政策待核验');
  if(!online)notes.push('离线快照');
  else if(state?.warning)notes.push('监控状态待核验');
+ const archiveWarning=archiveText(state?.archive);
+ if(archiveWarning)notes.push('研究信号'+archiveWarning);
+ if(iso>db.calendarThrough)notes.push('交易日历待更新');
  if(state?.flowCoverage)notes.push(flowCoverageText(state.flowCoverage));
  if(!db.backtestEnd)notes.push('暂无可用回测');
  else if(db.backtestEnd<db.date)notes.push('回测截至 '+db.backtestEnd);
@@ -94,11 +111,11 @@ async function refreshSchedule(){
 setInterval(()=>{if(!document.hidden)void refreshSchedule()},15000);
 function dailyPicks(){
  const label=old()?'历史精选':iso===cnClock().slice(0,10)?'今日精选':iso===new Date(Date.now()+115200000).toISOString().slice(0,10)?'明日精选':'下个交易日精选';
- $('#content').innerHTML=top(label,(iso>'2026-12-31'?'预计 ':'')+targetText)+homeOverview(true)+`<div class="picks" ${selected&&validPlan()?'':'hidden'}>${(validPlan()?db.picks:[]).map((id,i)=>{
+ $('#content').innerHTML=top(label,(iso>db.calendarThrough?'预计 ':'')+targetText)+`<div class="pick-summary">${homeOverview(true)}<div class="picks" ${selected&&validPlan()?'':'hidden'}>${(validPlan()?db.picks:[]).map((id,i)=>{
  const s=lookup[id],a=db.analysis[id];
  return `<article class="surface pick ${selected===id?'selected':''}" data-id="${id}"><button class="card-hit" data-action="select" data-id="${id}" aria-label="查看${name(id)}分析" aria-pressed="${selected===id}"></button><div class="line titleline"><span class="badge b${i}">0${i+1}</span><h2>${name(id)}</h2>${fullCode(id)}${star(id)}</div>
  <div class="entry"><div><div class="muted">参考买入价</div><strong><small>¥</small>${validPlan()?fix(a.buy):'—'}</strong></div><div class="mini" title="近 30 个交易日收盘价">${spark(db.history[id].slice(-30).map(b=>b[2]),'st'+i,true)}</div></div>
- ${liveTag(id)}<div class="bottom"><div>收盘价 <b>${fix(s.close)}</b> <span class="${color(s.pct)}">${pct(s.pct)}</span></div><div>ATR 占比 <b class="blue">${fix(a.atrPct)}%</b></div></div></article>`}).join('')}</div><div id="analysis"></div>${trackingView(db.tracking)}<details class="surface homeMore" id="selectionRules"><summary>市场环境与选股依据</summary><div>${strategyBanner()}${policyPanel(db.strategy)}</div></details>`;
+ ${liveTag(id)}<div class="bottom"><div>收盘价 <b>${fix(s.close)}</b> <span class="${color(s.pct)}">${pct(s.pct)}</span></div><div>ATR 占比 <b class="blue">${fix(a.atrPct)}%</b></div></div></article>`}).join('')}</div></div>${deskLinks('picks')}<div id="analysis"></div>${trackingView(db.tracking)}<details class="surface homeMore" id="selectionRules"><summary>市场环境与选股依据</summary><div>${strategyBanner()}${policyPanel(db.strategy)}</div></details>`;
  const r=db.strategy;
  if(validPlan()&&r.originalPicks){
    const names=ids=>ids.map(labelStock).join('、')||'空仓';
@@ -119,13 +136,13 @@ function detail(){
    ['target','交易计划',`按 ${fix(a.buy)} 元成交，初始止损 <b class="down">${fix(a.lower)}</b> 元。触及 <b class="up">${fix(a.upper)}</b> 元后，次日起按持有高点回撤 4% 跟踪。按实际成交成本重算。`],
    ['shield','仓位与退出',`单股上限 ${a.weight}%，同行业仅一只。买入次日起检查，持有满 20 个交易日按收盘价模拟退出。${a.withoutBest<=0&&Number.isFinite(a.withoutBest)?'<b>去掉最佳一笔后，历史模拟不再盈利。</b>':''}`]
  ];
- $('#analysis').innerHTML=`<div class="analysis">${chartBox(selected)}<aside class="surface insight"><div class="line"><h2>${ico('spark',21)} 入选解读</h2><button class="link" data-action="score">评分详情 ${ico('arrow',14)}</button></div><div class="reasons">${items.map(([ic,t,d])=>`<div class="reason ${ic}"><span>${ico(ic,18)}</span><div><h3>${t}</h3><p>${d}</p></div></div>`).join('')}</div><button class="recap" data-action="backtest">${ico('chart',17)} 准入模拟 · ${n} 笔，止盈 ${wins} / 止损 ${a.stops} ${ico('arrow',15)}</button><button class="link studyPick" data-action="study" data-id="${selected}">财报与公告 →</button></aside></div>
+ $('#analysis').innerHTML=`<div class="analysis">${chartBox(selected)}<aside class="surface insight"><div class="line"><h2>${ico('spark',21)} 入选解读</h2><button class="link" data-action="score">评分详情 ${ico('arrow',14)}</button></div><div class="reasons">${items.map(([ic,t,d])=>`<div class="reason ${ic}"><span>${ico(ic,18)}</span><div><h3>${t}</h3><p>${d}</p></div></div>`).join('')}</div><button class="recap" data-action="backtest">${ico('chart',17)} 准入模拟 · ${n} 笔，止盈 ${wins} / 止损 ${a.stops} ${ico('arrow',15)}</button><a class="link" href="#desk-report-${selected}">为什么入选？查看决策报告 →</a><button class="link studyPick" data-action="study" data-id="${selected}">财报与公告 →</button></aside></div>
  <details class="surface homeMore" open><summary>交叉验证 · ${name(selected)}</summary><div id="studyEvidence">${online?evidenceSlot(selected):'请打开联网看板核验。'}</div></details>`;
  if(online)void attachEvidence($('#studyEvidence'));
  drawAll();
 }
 function watch(){
- $('#content').innerHTML=top('我的自选','')+`<div class="surface list"><div class="listhead"><h2>自选股票 <span class="muted">${saved.size}</span></h2><button class="link" data-action="add">${ico('plus',17)} 添加股票</button></div>${saved.size?`<div class="scroll"><table><thead><tr>${['股票',liveLabel||'收盘价','涨跌幅','最高','最低','成交额','自选'].map(v=>`<th>${v}</th>`).join('')}</tr></thead><tbody>${[...saved].map(id=>{return `<tr data-watch="${id}"><td><button class="stocklink" data-action="stock" data-id="${id}">${name(id)} ${fullCode(id)}</button></td>${watchQuote(id)}<td>${star(id)}</td></tr>`}).join('')}</tbody></table></div>`:`<div class="empty">${ico('star',38)}<h2>还没有自选股票</h2><p>搜索股票，或点击精选卡片上的星标加入自选。</p><button class="primary" data-action="add">搜索股票</button></div>`}</div>`;
+ $('#content').innerHTML=top('我的自选','')+deskLinks('watch')+`<div class="surface list"><div class="listhead"><h2>自选股票 <span class="muted">${saved.size}</span></h2><button class="link" data-action="add">${ico('plus',17)} 添加股票</button></div>${saved.size?`<div class="scroll"><table><thead><tr>${['股票',liveSummary().liveLabel||'收盘价','涨跌幅','最高','最低','成交额','自选'].map(v=>`<th>${v}</th>`).join('')}</tr></thead><tbody>${[...saved].map(id=>{return `<tr data-watch="${id}"><td><button class="stocklink" data-action="stock" data-id="${id}">${name(id)} ${fullCode(id)}</button></td>${watchQuote(id)}<td>${star(id)}</td></tr>`}).join('')}</tbody></table></div>`:`<div class="empty">${ico('star',38)}<h2>还没有自选股票</h2><p>搜索股票，或点击精选卡片上的星标加入自选。</p><button class="primary" data-action="add">搜索股票</button></div>`}</div>`;
 }
 const policyKinds={statement:'稳市表态',easing:'支持措施',purchase:'已确认增持',tightening:'融资收紧'};
 function policyPanel(r){
@@ -366,7 +383,7 @@ function score(){
  dialog(name(selected)+' · 评分详情',`<div class="doc"><h3>准入评分 ${fix(a.score,1)} / 100</h3><p>按 ATR 占比 ${fix(a.atrPct)}% 排序，信号日 ATR 为 ${fix(a.atr,3)} 元。原版技术模拟平均净收益 ${pct(a.net)}，去掉最好一笔后 ${a.withoutBest==null?'样本不足':pct(a.withoutBest)}。这项检查不参与评分。</p>${rows.map(([label,weight,i,desc])=>`<div class="factor"><b>${label}（${weight}%）</b><strong>${a.factors[i]}</strong><div><i style="width:${a.factors[i]}%"></i></div><p>${desc}</p></div>`).join('')}</div>`);
 }
 function indexDetail(i){
- const s=shownIndices[i];dialog(esc(s.name)+' · 分时走势',`<div class="doc"><h2 class="${color(s.pct)}">${fix(s.close)}　${pct(s.pct)}</h2><p>${s.sampled?esc(s.date)+' · 本机采样 '+s.line[0][0]+' 至 '+s.line.at(-1)[0]:db.date+'　昨收 '+fix(s.prev)}　最高 ${fix(Math.max(...s.line.map(p=>p[1])))}　最低 ${fix(Math.min(...s.line.map(p=>p[1])))}</p><div class="bigindex ${color(s.pct)}">${spark(s.line.map(p=>p[1]),'bigindex')}</div>${s.sampled?'':`<div class="axis">09:30<span>11:30 / 13:00</span>15:00</div>`}</div>`)
+ const s=shownIndex(i);dialog(esc(s.name)+' · 分时走势',`<div class="doc"><h2 class="${color(s.pct)}">${fix(s.close)}　${pct(s.pct)}</h2><p>${s.sampled?esc(s.date)+' · 本机采样 '+s.line[0][0]+' 至 '+s.line.at(-1)[0]:db.date+'　昨收 '+fix(s.prev)}　最高 ${fix(Math.max(...s.line.map(p=>p[1])))}　最低 ${fix(Math.min(...s.line.map(p=>p[1])))}</p><div class="bigindex ${color(s.pct)}">${spark(s.line.map(p=>p[1]),'bigindex')}</div>${s.sampled?'':`<div class="axis">09:30<span>11:30 / 13:00</span>15:00</div>`}</div>`)
 }
 const recentBars=new Map();
 async function stock(id){
@@ -420,7 +437,7 @@ async function update(){
  if(!online){dialog('更新行情','<div class="doc"><p>当前是离线快照。双击项目文件夹内的「启动看板.cmd」，即可打开支持联网更新的版本。</p></div>');return}
  if(await pollPrices())return notice($('#liveInfo').textContent); updating=true;if($('.refresh'))$('.refresh').disabled=true;
  try{
-  const r=await fetch('/api/update',{method:'POST',headers:{'X-Local':'1'}});if(!r.ok)throw Error();const {date,updated,viewId}=await r.json();
+  const r=await fetch('/api/update',{method:'POST',headers:{'X-Local':'1','Content-Type':'application/json'},body:'{}'});if(!r.ok)throw Error();const {date,updated,viewId}=await r.json();
   if(viewId&&viewId!==db.viewId || date>db.date || (updated && updated!==db.updated) || !db.strategy.policy || db.strategy.policy.missing.length || db.strategy.problem || db.strategy.unknown)location.reload();else notice('暂无更新，当前为 '+db.date+' 收盘数据');
  }catch{notice('未获取到完整收盘行情，保留 '+db.date+' 快照')}
  finally{updating=false;if($('.refresh'))$('.refresh').disabled=false}
@@ -430,7 +447,7 @@ document.addEventListener('click',e=>{
  const btn=e.target.closest('[data-action]');if(!btn)return;
  const id=btn.dataset.id;
  switch(btn.dataset.action){
- case 'select':selected=id;all('.pick').forEach(p=>{p.classList.toggle('selected',p.dataset.id===id);p.querySelector('.card-hit').setAttribute('aria-pressed',p.dataset.id===id)});detail();if(innerWidth<761)$('#analysis').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth',block:'start'});break;
+ case 'select':selected=id;$('.d-shortcuts').innerHTML=deskOptions('picks',{id});all('.pick').forEach(p=>{p.classList.toggle('selected',p.dataset.id===id);p.querySelector('.card-hit').setAttribute('aria-pressed',p.dataset.id===id)});detail();if(innerWidth<761)$('#analysis').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth',block:'start'});break;
  case 'star':{
   if(saved.has(id))saved.delete(id);else saved.add(id);store('watch',[...saved]);
   all(`.star[data-id="${id}"]`).forEach(el=>el.outerHTML=star(id));if(view==='watch')watch();notice(name(id)+(saved.has(id)?' 已加入自选':' 已移出自选'));break}
@@ -453,15 +470,24 @@ function route(){
  render();scrollTo(0,0);
  if(location.hash==='#feishu'){history.replaceState(null,'',location.pathname+'#home');pushPanel()}
 }
+$('#researchMenu').onclick=openResearchMenu;
 window.onhashchange=route;
+function keepDeskOpen(){
+ if(view!=='desk')return false;
+ if(!$('#deskRefresh')){
+   $('#stale').insertAdjacentHTML('beforeend','<p class="warning">快照或交易时段已更新，当前研究仍使用原数据。完成编辑后请 <button class="link" id="deskRefresh">重新加载</button></p>');
+   $('#deskRefresh').onclick=()=>location.reload();
+ }
+ return true;
+}
 let checkingStatus=false;
 setInterval(async()=>{
  if(document.hidden||checkingStatus)return;
- if(renderedAt!==cnClock().slice(0,10)+'-'+old())render();
+ if(renderedAt!==cnClock().slice(0,10)+'-'+old()&&!keepDeskOpen())render();
  if(!online)return;
  checkingStatus=true;
  try{const s=await (await fetch('/api/status',{signal:AbortSignal.timeout(8000)})).json();
-  if((s.viewId&&s.viewId!==db.viewId||s.date>db.date||s.date===db.date&&s.updated>db.updated)&&!$('#modal').open&&!document.activeElement.matches('input,textarea,select'))location.reload();
+  if((s.viewId&&s.viewId!==db.viewId||s.date>db.date||s.date===db.date&&s.updated>db.updated)&&!$('#modal').open&&!keepDeskOpen()&&!document.activeElement.matches('input,textarea,select'))location.reload();
   else if((view==='lab'||view==='picks')&&s.date===db.date){
     const root=$('#studyEvidence')||$('#aiSelection');
     if(root)await attachEvidence(root);

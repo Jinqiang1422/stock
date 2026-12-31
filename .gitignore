@@ -46,6 +46,14 @@
 !/src/ledger.mjs
 !/src/holding-journal.mjs
 !/src/portfolio.mjs
+!/src/local-lock.mjs
+!/src/runtime.mjs
+!/src/market-data.mjs
+!/src/api-market.mjs
+!/src/api-research.mjs
+!/src/api-portfolio.mjs
+!/src/api-notifications.mjs
+!/src/http.mjs
 !/src/market.mjs
 !/src/flow.mjs
 !/src/sequoia.mjs
@@ -87,6 +95,7 @@
 !/tests/strategy.test.mjs
 !/tests/snapshots.test.mjs
 !/tests/runtime.test.mjs
+!/tests/operations.test.mjs
 !/tests/evidence.test.mjs
 !/tests/cloud.test.mjs
 !/tests/feishu.test.mjs
@@ -118,3 +127,13 @@
 !/tests/ui/pulse.cjs
 !/tests/ui/positions.cjs
 !/tests/review.test.mjs
+!/src/lens.mjs
+!/src/studio.mjs
+!/src/research-history.mjs
+!/src/briefs.mjs
+!/public/studio.js
+!/public/imports.js
+!/tests/studio.test.mjs
+!/tests/ui/studio.cjs
+!/src/codex.mjs
+!/tests/codex.test.mjs

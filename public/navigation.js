@@ -1,4 +1,4 @@
-// Each route belongs to one of the four primary tabs.
+const {pages,deskRoute,deskOptions,deskLinks,openResearchMenu,selectPage,distribution,homeOverview,breadthPanel}=(()=>{
 const sections=[
   ['home','今日',{home:'概览',pulse:'市场与行业',flow:'主力资金'}],
   ['picks','选股',{picks:'每日精选',ai:'AI 选股',sequoia:'形态扫描',serenity:'X 观察',stage:'阶段跟踪',test:'策略回测'}],
@@ -6,7 +6,29 @@ const sections=[
   ['holdings','持仓',{holdings:'持仓'}]
 ];
 const pages=Object.assign({},...sections.map(s=>s[2]));
-function selectPage(requested){
+function deskRoute(request){
+  const [,key,symbol]=/^desk-([a-z]+)(?:-((?:sh|sz|bj)\d{6}))?$/.exec(request)||[];
+  if(!Object.hasOwn(deskPages,key))return null;
+  const [parent,title,show]=deskPages[key];
+  const id=symbol??db.picks[0]??[...saved][0]??db.stocks[0]?.id;
+  return {key,parent,title,show,id};
+}
+function deskOptions(parent,{key,id}={}){
+  return Object.entries(deskPages).filter(([,page])=>page[0]===parent)
+    .map(([k,[,label]])=>`<a href="#desk-${k}${lookup[id]?'-'+id:''}" ${k===key?'aria-current="page"':''}>${label}</a>`).join('');
+}
+function deskLinks(parent){
+  const links=deskOptions(parent,{id:parent==='picks'?selected:undefined});
+  return `<div class="d-links d-shortcuts">${links}${parent==='holdings'?'<a href="#desk-imports">批量导入</a>':''}</div>`;
+}
+function openResearchMenu(){
+  const current=deskRoute(location.hash.slice(1))??{id:view==='picks'?selected:location.hash==='#lab'?studySymbol():undefined};
+  const stock=lookup[current.id];
+  dialog('全部研究工具',`<div class="desk-directory">${stock?'<p>当前股票 · '+name(stock.id)+' '+code(stock.id)+'</p>':''}
+    ${sections.map(([parent,label])=>`<section><h3>${label}</h3>${deskOptions(parent,current)}</section>`).join('')}</div>`);
+  $('.desk-directory').onclick=e=>{if(e.target.closest('a'))$('#modal').close()};
+}
+function selectPage(requested,desk){
   const key=requested==='positions'?'holdings':Object.hasOwn(pages,requested)?requested:'home';
   const [parent,title,tabs]=sections.find(s=>Object.hasOwn(s[2],key));
   const nav=$('#mainNav');
@@ -16,8 +38,13 @@ function selectPage(requested){
     a.classList.toggle('active',active);
     if(active)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');
   }
-  document.title='知势 · '+(key===parent?title:pages[key]);
+  document.title='知势 · '+(desk?.title??(key===parent?title:pages[key]));
   const sub=$('#sectionNav');
+  if(desk){
+    sub.hidden=false;
+    sub.innerHTML=`<div role="navigation" aria-label="${title}研究工具">${deskOptions(parent,desk)}</div>`;
+    return key;
+  }
   sub.hidden=Object.keys(tabs).length<2;
   sub.innerHTML=sub.hidden?'':`<div role="navigation" aria-label="${title}工具">${Object.entries(tabs).map(([id,label])=>
     `<a href="#${id}" ${id===key?'aria-current="page"':''}>${label}</a>`).join('')}</div>`;
@@ -54,6 +81,7 @@ function homeOverview(compact=false){
   </div>`;
 }
 function breadthPanel(){
+  const {liveLabel,liveBins}=liveSummary();
   const bins=liveBins||breadthBins;
   const sum=a=>a.reduce((x,y)=>x+y,0);
   const total=sum(bins),up=sum(bins.slice(5)),down=sum(bins.slice(0,4)),max=Math.max(1,...bins);
@@ -66,3 +94,5 @@ function breadthPanel(){
         ${bins.map((v,i)=>`<div role="listitem" style="--level:${100*v/max}%" class="${color(i-4)}" title="${ticks[i]}${i===4?'':'%'} · ${v} 只"><strong>${v}</strong><i style="height:${100*v/max}%"></i><small>${ticks[i]}</small></div>`).join('')}
       </div>`:'<p class="muted">本期缺少有效成交数据。</p>'}`;
 }
+return {pages,deskRoute,deskOptions,deskLinks,openResearchMenu,selectPage,distribution,homeOverview,breadthPanel};
+})();

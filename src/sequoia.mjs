@@ -5,7 +5,7 @@ import {dirname,resolve} from 'node:path';
 import {createInterface} from 'node:readline';
 import {promisify} from 'node:util';
 import {tradingDay} from './calendar.mjs';
-import {clock,pathTo} from './market.mjs';
+import {clock,pathTo} from './runtime.mjs';
 import {readJson,saveJson} from './storage.mjs';
 
 const root=pathTo('data/sequoia');

@@ -1,3 +1,4 @@
+const {flowPage,flowCoverageText}=(()=>{
 let flowField='inflow',flowState=null;
 function flowCoverageText({samples,expected}){
   if(samples==null)return '资金采样待核验';
@@ -74,3 +75,5 @@ async function refreshFlow(){
 function pollFlow(){if(online&&view==='flow'&&!document.hidden)void refreshFlow()}
 setInterval(pollFlow,10000);
 document.addEventListener('visibilitychange',pollFlow);
+return {flowPage,flowCoverageText};
+})();

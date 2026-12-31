@@ -1,3 +1,4 @@
+const {positionsApi,showCheckpoints,holdings,cashText}=(()=>{
 let portfolio=null,positionsVersion=0;
 async function positionsApi(input){
  const resp=await fetch('/api/positions',{method:'POST',headers:{'Content-Type':'application/json','X-Local':'1'},body:JSON.stringify(input)});
@@ -30,9 +31,48 @@ function showCheckpoints(status){
  expand(load('nodeExpanded',false));toggle.onclick=()=>{store('nodeExpanded',list.hidden);expand(list.hidden)};
  for(const e of panel.querySelectorAll('details'))e.open=open.has(e.dataset.node);
 }
+let unlockKey="",unlockData,unlockPending,unlockExpiry=0;
+function loadUnlocks(){
+  if(unlockPending)return unlockPending;
+  const today=cnClock().slice(0,10);
+  if(unlockData?.start===today&&Date.now()<unlockExpiry)return Promise.resolve();
+  unlockData=null;
+  const key=unlockKey;
+  unlockPending=api('unlocks',{}).then(data=>{
+    if(key!==unlockKey)return;
+    unlockData=data;unlockExpiry=Date.now()+(data.stale?60000:300000);
+  }).catch(()=>{
+    if(key!==unlockKey)return;
+    unlockData={start:today,failed:true};unlockExpiry=Date.now()+60000;
+  }).finally(()=>{if(key===unlockKey)unlockPending=null});
+  return unlockPending;
+}
+function unlockNote(){
+  const d=unlockData;
+  if(!d)return '正在核对限售股解禁安排…';
+  if(d.failed||!d.updated||!d.end)return '解禁数据暂不可用，请稍后重试。';
+  return `${d.stale?'更新失败，显示缓存 · ':''}${esc(d.start)} 至 ${esc(d.end)} · ${esc(d.source)} ${esc(d.updated.slice(11,16))} · 占比按解禁前流通市值计算`;
+}
+function unlockPercent(e){
+  return e.percent==null?'待核实':e.percent>0&&e.percent<0.01?'&lt;0.01%':fix(e.percent)+'%';
+}
+function unlockShares(e){
+  if(e.shares==null)return '待核实';
+  return e.shares>=1e8?fix(e.shares/1e8)+' 亿股':e.shares>=10000?fix(e.shares/10000)+' 万股':e.shares+' 股';
+}
+function unlockSource(e){
+  return `<a href="https://data.eastmoney.com/dxf/q/${code(e.id)}.html" target="_blank" rel="noopener noreferrer">核对批次 ↗</a>`;
+}
+function unlockSummary(ids){
+  const rows=unlockData?.events?.filter(e=>ids.includes(e.id));
+  const text=rows?.map(e=>`<div class="unlockLine"><b>${labelStock(e.id)}</b><time>${esc(e.day)}</time><span>${unlockShares(e)} · ${unlockPercent(e)}</span><span>${esc(e.type)}</span>${unlockSource(e)}</div>`).join('');
+  const none=rows&&!rows.length&&unlockData.updated&&!unlockData.stale?'本期未查到匹配的解禁安排。':'';
+  return `${text||''}<p class="lab-note">${none}${unlockNote()}${rows?.length?'。解禁不代表股东会卖出。':''}</p>`;
+}
+
 function holdings(){
  $('#stale').innerHTML='';
- $('#content').innerHTML=`<div class="heading"><div class="line"><h1>持仓监控</h1><span class="date">本机服务</span></div><button id="newPosition" class="primary" disabled>${ico('plus',17)} 登记买入</button></div><section id="portfolio" aria-live="polite"></section><section class="surface checkpoints" id="checkpoints"></section>`;
+ $('#content').innerHTML=`<div class="heading"><div class="line"><h1>持仓监控</h1><span class="date">本机服务</span></div><button id="newPosition" class="primary" disabled>${ico('plus',17)} 登记买入</button></div>${deskLinks('holdings')}<section id="portfolio" aria-live="polite"></section><section class="surface checkpoints" id="checkpoints"></section>`;
  showCheckpoints();
  if(!online){$('#portfolio').innerHTML='<div class="surface empty">离线快照不含持仓信息。请双击「启动看板.cmd」使用盘中监控。</div>';return}
  $('#newPosition').onclick=()=>editPosition();refreshPositions();
@@ -168,7 +208,7 @@ function observationRow(p){
  return `<tr class="holdingJournal"><td colspan="9"><div class="observeLine">
  <div class="muted">${holdingPeriod(o)}${!d&&o.lastDate?`<small>上次记录 ${o.lastDate}</small>`:''}</div>
  <div class="observeSummary">${summary}</div>
- <div class="observeActions"><button class="blue" data-observe="${p.id}">${d?'修改今日观察':o.plan?'记录今日观察':'补写持仓计划'}</button>
+ <div class="observeActions"><a class="link" href="#desk-report-${p.id}">复核证据</a><button class="blue" data-observe="${p.id}">${d?'修改今日观察':o.plan?'记录今日观察':'补写持仓计划'}</button>
  ${o.count?`<button class="muted" data-history="${p.id}">历史 ${o.count}</button>`:''}</div>
  </div></td></tr>`;
 }
@@ -355,3 +395,5 @@ function editPosition(p,side='buy',original=null){
 }
 setInterval(()=>{if(view==='holdings'&&online&&!document.hidden&&!$('#modal').open)refreshPositions()},15000);
 $('#modal').addEventListener('close',()=>{if(view==='holdings'&&online)refreshPositions()});
+return {positionsApi,showCheckpoints,holdings,cashText};
+})();

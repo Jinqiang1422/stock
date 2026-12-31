@@ -1,6 +1,7 @@
 import {runWatch} from './watch.mjs';
 import {closeReadyAt} from '../src/calendar.mjs';
-import {clock,refresh} from '../src/market.mjs';
+import {clock} from '../src/runtime.mjs';
+import {refresh} from '../src/market.mjs';
 import {report} from '../src/model.mjs';
 import {buildText,due,sendTo,validConfig} from '../src/notify.mjs';
 import {setTimeout as pause} from 'node:timers/promises';

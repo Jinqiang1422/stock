@@ -1,3 +1,5 @@
+import {archive,evaluate} from '../src/research-history.mjs';
+import {createStudio} from '../src/studio.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp,cp,mkdir,rm,readFile,writeFile,readdir} from 'node:fs/promises';
@@ -163,6 +165,23 @@ test('preview handles concurrent bars, invalid input, private APIs and HTML reva
     assert.equal((await post('a'.repeat(2049))).status,413);
     assert.equal((await post('{"date":"2000-01-01"}')).status,409);
     const status=await (await fetch(origin+'/api/status')).json();
+    assert.equal(status.calendarThrough,'2027-12-31');
+    assert.deepEqual(status.archive,{state:'preview'});
+    const call=(name,body='{}',headers={})=>fetch(origin+'/api/'+name,{method:'POST',
+      headers:{origin,'X-Local':'1','Content-Type':'application/json',...headers},body});
+    for(const name of ['update','studio','positions','feishu','live']){
+      assert.equal((await call(name,'{}',{origin:'https://example.org'})).status,403);
+      assert.equal((await call(name,'{}',{'X-Local':'0'})).status,403);
+      assert.equal((await call(name,'{}',{'Content-Type':'text/plain'})).status,403);
+    }
+    assert.equal((await call('unknown')).status,404);
+    assert.equal((await call('feishu','{"op":"unknown"}')).status,400);
+    assert.equal((await call('feishu','{"op":"status"}')).status,200);
+    assert.equal((await call('status')).status,403);
+    assert.equal((await call('live',JSON.stringify({text:'测'.repeat(700)}))).status,413);
+    assert.equal((await call('positions','a'.repeat(48001))).status,413);
+    assert.equal((await call('aistock4a','a'.repeat(96001))).status,413);
+    assert.equal((await call('checkpoints').then(r=>r.json())).archive.state,'preview');
     assert.match(status.revision,/^[a-f0-9]{64}$/);
     assert.match(html,new RegExp(status.viewId));
     const current={date:status.date,revision:status.revision,decisionId:status.decisionId};
@@ -176,7 +195,9 @@ test('preview handles concurrent bars, invalid input, private APIs and HTML reva
     assert.deepEqual(simple.bars,bars[0].bars);
     const archives=async()=>revision((await readdir(join(cwd,'data'))).map(f=>join(cwd,'data',f)));
     const before=await archives();
-    for(const path of ['ai-screen','research','pulse']){
+    const large=JSON.stringify({...current,op:'chat',prompt:'a'.repeat(48001)});
+    assert.equal((await call('studio',large)).status,413);
+    for(const path of ['ai-screen','research','pulse','studio']){
       const r=await fetch(origin+'/api/'+path,{method:'POST',headers:{origin,'X-Local':'1','Content-Type':'application/json'},
         body:JSON.stringify({...current,id:'sh600000',revision:'obsolete'})});
       assert.equal(r.status,409);
@@ -194,6 +215,8 @@ test('preview handles concurrent bars, invalid input, private APIs and HTML reva
     assert.equal(preview.phase,'preview');
     assert.equal(preview.tape,null);
     const sources=await (await live('{"sources":true}')).json();
+    assert.deepEqual(sources.archive,status.archive);
+    assert.equal(sources.calendarThrough,status.calendarThrough);
     assert.equal(sources.close,market.date);
     assert.equal(sources.total,market.stocks.length);
     assert.doesNotMatch(JSON.stringify(sources),/DO_NOT_EXPORT|positions|watchlist|webhook/i);
@@ -349,4 +372,35 @@ test('同日撤销精选时跟踪失败，次日及重建均拒绝失效委托',
   const retry=await publish(tomorrow,next.viewId);
   assert.deepEqual(retry.tracking.rows,[]);
   assert.equal(retry.tracking.gap,true);
+});
+
+test('研究台写入确认与行情读取分开。保存期间刷新，只拒绝过时的查询',async()=>{
+  const before={date:'2026-12-23',stocks:[],revision:'r1',decisionId:'a'};
+  for(const action of ['add','schedule','remove','equity','log',undefined]){
+    let snapshot=before;
+    const automation={request:async()=>{
+      snapshot={...before,date:'2026-12-24',revision:'r2',decisionId:'b'};
+      return {version:2};
+    }};
+    const app=createStudio({market:()=>snapshot,automation});
+    const result=await app.request({op:'automation',action,edit:action==='equity'?'append':undefined});
+    if(!action||action==='log')assert.equal(result,null);
+    else assert.deepEqual(result,{version:2,date:before.date,revision:'r1',decisionId:'a'});
+  }
+});
+test('同日失效的研究信号在次日重读时不再参加统计，保留前一个有效交易日',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'zhishi-history-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const file=join(dir,'signals.json');
+  const old={date:'2026-12-22',decisionId:'previous',samples:[]};
+  const day={date:'2026-12-23',decisionId:'before',samples:[{id:'sz000001',tags:['每日精选']}]};
+  const next={date:'2026-12-24',decisionId:'next',stocks:[],plan:{pool:[]},strategy:{}};
+  for(const invalid of [{plan:{incomplete:true}},{plan:{},strategy:{problem:'待核验'}},{plan:null}]){
+    await writeFile(file,JSON.stringify([old,day]));
+    await archive({...day,...invalid,decisionId:'revised'},file);
+    await archive(next,file);
+    const days=JSON.parse(await readFile(file,'utf8'));
+    assert.deepEqual(days.map(x=>x.date),[old.date,next.date]);
+    assert.equal(evaluate(days,[old,day,next],new Map()).rows.length,0);
+  }
 });

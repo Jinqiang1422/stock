@@ -1,5 +1,5 @@
 import {entry,rules,swingExit,swingLevels} from './model.mjs';
-import {pathTo} from './market.mjs';
+import {pathTo} from './runtime.mjs';
 import {readReplay} from './history.mjs';
 import {digest,readJson} from './storage.mjs';
 import {publishedSwing} from './publication.mjs';

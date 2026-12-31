@@ -1,3 +1,4 @@
+const {pulseBrief,pulsePage}=(()=>{
 // Market observations are kept separate from strategy and portfolio decisions.
 const pulseBand=n=>n==null?'样本不足':n<20?'极度低迷':n<40?'偏弱':n<60?'中性分歧':n<80?'活跃':'高度亢奋';
 const pulsePct=n=>Number.isFinite(n)?`<b class="${color(n)}">${pct(n)}</b>`:'—';
@@ -71,3 +72,5 @@ function pulsePage(){
   themes();rank(Math.max(0,sectors.findIndex(g=>g.name===psSelected)));
   $('#psMore').onclick=()=>{psExpanded=!psExpanded;themes()};
 }
+return {pulseBrief,pulsePage};
+})();

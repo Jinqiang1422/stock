@@ -1,4 +1,4 @@
-import { clock } from './market.mjs';
+import {clock} from './runtime.mjs';
 import { inSession, quotes } from './monitor.mjs';
 import { announcements, barsFor } from './research.mjs';
 

@@ -1,4 +1,4 @@
-import {json} from './market.mjs';
+import {json} from './market-data.mjs';
 
 export const accountKey=(period,date)=>Date.parse(date)-Date.parse(period)>140*86400000
   ? 'accounts-'+period : 'accounts-'+period+'-'+date;
@@ -14,7 +14,7 @@ export async function table(reportName, columns, filter) {
     const params = new URLSearchParams({reportName, columns, filter, sortColumns:'SECURITY_CODE', sortTypes:'1', pageSize:'6000', pageNumber:String(number)});
     const { result, success } = await json('https://datacenter-web.eastmoney.com/api/data/v1/get?' + params);
     if (success===false) throw Error('公开财务数据暂不可用');
-    if (number === 1 && reportName === 'RPT_LICO_FN_CPD' && !result?.data?.length) return {pages:0,count:0,data:[]};
+    if (number === 1 && ['RPT_LICO_FN_CPD','RPT_DMSK_FN_INCOME'].includes(reportName) && !result?.data?.length) return {pages:0,count:0,data:[]};
     if (!result?.data?.length || !(result.pages >= 1 && result.pages <= 40)) throw Error('数据尚未发布或暂不可用');
     return result;
   }
