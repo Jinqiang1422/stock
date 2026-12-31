@@ -44,6 +44,7 @@
 !/src/checkpoints.mjs
 !/src/feishu.mjs
 !/src/ledger.mjs
+!/src/holding-journal.mjs
 !/src/portfolio.mjs
 !/src/market.mjs
 !/src/flow.mjs

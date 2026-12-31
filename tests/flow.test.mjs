@@ -32,34 +32,83 @@ function input(time=morning){
   return {ids,rows};
 }
 
+const sina=(id,stamp,patch={})=>{
+  const v=Object.assign(Array(33).fill(''),{0:'Test',1:9.9,2:9.8,3:10,4:11,5:9,8:30001,9:300000,
+    30:stamp.slice(0,10),31:stamp.slice(11)},patch);
+  return 'var hq_str_'+id+'="'+v.join(',')+'";';
+};
+const qq=(id,stamp,patch={})=>{
+  const v=Object.assign(Array(35).fill(''),{1:'Test',2:id.slice(2),3:10,4:9.8,5:9.9,6:300,
+    30:stamp.replace(/\D/g,''),33:11,34:9},patch);
+  return 'v_'+id+'="'+v.join('~')+'";';
+};
 test('持仓、盯盘、节点共用新鲜报价，合并补采，隔离竞价和私有代码',async()=>{
-  let time=morning,requests=0,auction=0;
-  const row=(id,price=10)=>({f2:price,f3:2,f5:300,f14:'样本',f17:9.9,f18:9.8,
-    f124:Date.parse(time+'+08:00')/1000,f12:id.slice(2),f13:1});
-  const a='sh600000',b='sh600001',c='sh600002';
-  const tape=priceTape({ids:[a,b,c],rows:[row(a)]},time);
+  let time=morning,auction=0;
+  const calls=[],a='sh600000',b='sh600001',c='sh600002';
+  const tape=priceTape({ids:[a,b,c],rows:[{f2:10,f3:2,f5:300,f14:'样本',f17:9.9,f18:9.8,
+    f124:Date.parse(time+'+08:00')/1000,f12:a.slice(2),f13:1}]},time);
   const get=createQuoteService({now:()=>time,live:()=>({tape}),auction:async()=>{auction++;return new Map()},
     request:async url=>{
-      requests++;
-      assert.match(url,/f17,f18/);
-      const diff=[row(a,11),row(b),{...row(c),f5:0}];
-      if(requests===1){assert.ok(!url.includes('1.600000'));assert.match(url,/1\.600001,1\.600002/)}
-      if(requests===3)diff[0].f5=0;
-      if(requests===4)for(const q of diff)q.f124-=86400;
-      return {ok:true,json:async()=>({rc:0,data:{diff}})};
+      calls.push(url);
+      if(url.includes('gtimg'))return new Response(qq(c,time,{6:0}));
+      if(calls.length===1)return new Response(sina(a,time,{3:11})+sina(b,time)+sina(c,time,{8:0}));
+      if(calls.length===3)return new Response(sina(a,time,{3:11}));
+      return new Response(sina(a,time,{8:0})+sina(b,morning));
     }});
   const [held,watch,node]=await Promise.all([get([a,b]),get([b,c]),get([a,b],true)]);
-  assert.equal(requests,1);
-  assert.equal(held.get(a).price,10);assert.equal(held.get(b),watch.get(b));
-  assert.equal(node.get(b).open,9.9);assert.equal(held.get(a).previous,9.8);
+  assert.deepEqual(calls,['https://hq.sinajs.cn/list='+b+','+c,'https://qt.gtimg.cn/q='+c]);
+  assert.equal(held.get(a).source,'东方财富');assert.equal(held.get(a).price,10);
+  assert.equal(held.get(b),watch.get(b));assert.equal(node.get(b).source,'新浪');
+  assert.equal(node.get(b).lots,300.01);assert.equal(node.get(b).open,9.9);assert.equal(held.get(a).previous,9.8);
   assert.ok(!watch.has(c));assert.ok(!tape.stocks[b]);
   time='2026-12-21T09:30:27';
-  assert.equal((await get([a])).get(a).price,11);
-  assert.equal(requests,2);
+  assert.equal((await get([a])).get(a).price,11);assert.equal(calls.length,3);
   time='2026-12-21T09:30:42';assert.equal((await get([a])).size,0);
   time='2026-12-22T09:20:10';await get([b],true);assert.equal(auction,1);
   time='2026-12-22T09:30:10';assert.equal((await get([b])).size,0);
   await assert.rejects(get(['bad-code']));
+});
+
+test('逐股切换腾讯，不接受过期、超前、重复、无成交或价格异常的报价',async()=>{
+  const ids=['sz000001','sh688981','bj920001','sz300750','sh600519','sh600000','sz002594','sh600001'];
+  const [a,b,c,d,e,f,g,h]=ids,now=()=> '2026-12-21T10:00:30',calls=[];
+  const get=createQuoteService({now,request:async url=>{
+    calls.push(url);
+    if(url.includes('sina'))return new Response(sina(a,now())+sina(b,now(),{31:'10:00:14'})+
+      sina(c,now(),{31:'10:00:36'})+sina(d,now(),{8:0})+sina(e,now(),{4:9})+sina(f,now(),{3:10.111})+
+      sina(g,now())+sina(g,now())+sina(h,now(),{30:'2026-12-18'}));
+    return new Response(qq(a,now(),{3:11})+qq(b,now(),{6:12345})+qq(c,now())+qq(d,now(),{6:0})+
+      qq(e,morning)+qq(f,now(),{4:0})+qq(g,now(),{30:'20261221100036'})+qq(h,now(),{2:'000001'}));
+  }});
+  const result=await get(ids);
+  assert.deepEqual([...result.keys()],[a,b,c]);assert.equal(result.get(a).price,10);
+  assert.equal(result.get(b).source,'腾讯');assert.equal(result.get(b).lots,123.45);
+  assert.equal(calls[1],'https://qt.gtimg.cn/q='+ids.slice(1).join(','));
+});
+
+test('主源超时切换，双源失败不重放旧价，恢复后重新走新浪',async()=>{
+  const id='sh600000';let stamp=morning,mode=0;
+  const get=createQuoteService({now:()=>stamp,request:async url=>{
+    if(mode===2)return new Response(sina(id,stamp));
+    if(url.includes('sina'))throw Error('timeout');
+    return mode===0?new Response(qq(id,stamp)):new Response('',{status:503});
+  }});
+  assert.equal((await get([id])).get(id).source,'腾讯');
+  mode=1;stamp='2026-12-21T09:30:25';assert.equal((await get([id])).size,0);
+  mode=2;assert.equal((await get([id])).get(id).source,'新浪');
+});
+
+test('午休及盘后优先核验时段结束价，未拿到时保留暂估依据',async()=>{
+  const id='sh600000';
+  for(const [stamp,prior,end] of [['11:32:00','11:29:59','11:30:00'],['15:15:00','14:59:50','15:00:00']]){
+    const at=t=>'2026-12-21T'+t;
+    for(const valid of [true,false]){
+      const get=createQuoteService({now:()=>at(stamp),request:async url=>new Response(url.includes('sina')?
+        sina(id,at(prior)):qq(id,at(valid?end:'10:00:00'),{3:9.8}))});
+      const q=(await get([id])).get(id);
+      assert.equal(q.time,at(valid?end:prior));assert.equal(q.price,valid?9.8:10);
+    }
+  }
 });
 
 test('大单与超大单按买入额合计，净流入独立排序，指数不参与',()=>{

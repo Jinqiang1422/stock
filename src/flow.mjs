@@ -1,6 +1,6 @@
 import {setTimeout as pause} from 'node:timers/promises';
-import {clock,pathTo} from './market.mjs';
-import {inSession,quotes} from './monitor.mjs';
+import {clock,pathTo,sinaBody} from './market.mjs';
+import {inSession,quotes,quoteMaxAge} from './monitor.mjs';
 import {tradingDay,closeReadyAt,completedMinutes} from './calendar.mjs';
 import {readJson,saveJson} from './storage.mjs';
 
@@ -19,14 +19,14 @@ const fresh=(time,now)=>{
 export async function fetchFlows(stocks,request=fetch){
   const ids=[...new Set(stocks.map(s=>s.id).filter(id=>/^(sh6|sz[03]|bj[498])\d{5}$/.test(id)))];
   if(ids.length<4000)throw Error('股票列表不完整');
-  return {ids,rows:await fetchRows(ids,request,true)};
+  return {ids,rows:await fetchRows(ids,request)};
 }
-async function fetchRows(ids,request,market=false){
-  const rows=[],deadline=AbortSignal.timeout(market?40000:8500);
+async function fetchRows(ids,request){
+  const rows=[],deadline=AbortSignal.timeout(40000);
   for(let i=0;i<ids.length;i+=500){
     if(i)await pause(200);
     const batch=ids.slice(i,i+500);
-    if(market&&!i)batch.unshift(...indices);
+    if(!i)batch.unshift(...indices);
     const url='https://push2.eastmoney.com/api/qt/ulist.np/get?fltt=2&fields='+fields+'&secids='+batch.map(secid).join(',');
     for(let attempt=0;attempt<2;attempt++){
       let response;
@@ -57,27 +57,57 @@ function quoteFields(q){
   return item;
 }
 
+async function sinaQuotes(ids,request){
+  const body=await sinaBody(ids,request),rows=new Map(),seen=new Set();
+  for(const [,id,text] of body.matchAll(/var hq_str_((?:sh|sz|bj)\d{6})="([^"\r\n]+)"/g)){
+    if(seen.has(id)){rows.delete(id);continue}
+    seen.add(id);
+    const v=text.split(','),volume=+v[8];
+    if(!Number.isSafeInteger(volume)||volume<=0||!Number.isFinite(+v[9])||+v[9]<=0)continue;
+    rows.set(id,{name:v[0].replace(/[<>]/g,'').trim().slice(0,20),time:v[30]+'T'+v[31],
+      price:+v[3],previous:+v[2],open:+v[1],high:+v[4],low:+v[5],lots:volume/100});
+  }
+  return rows;
+}
+
+const age=(q,stamp)=>Date.parse(stamp.slice(0,19)+'Z')-Date.parse(q?.time+'Z');
+function validPrice(id,q,stamp){
+  if(!q?.name||!/^\d{4}-\d\d-\d\dT[0-2]\d:[0-5]\d:[0-5]\d$/.test(q.time)||q.time.slice(0,10)!==stamp.slice(0,10))return false;
+  if(![q.price,q.previous].every(x=>Number.isFinite(x)&&x>0))return false;
+  if(!indices.includes(id)&&(!(Number.isFinite(q.lots)&&q.lots>0)||Math.abs(q.price*100-Math.round(q.price*100))>1e-6))return false;
+  const ms=age(q,stamp);
+  if(inSession(stamp))return inSession(q.time)&&ms>=-5000&&ms<=quoteMaxAge;
+  const time=stamp.slice(11,16);
+  const end=time>='15:01'?'15:00':time>='11:31'&&time<'13:00'?'11:30':'';
+  return !!end&&ms>=0&&age(q,stamp.slice(0,11)+end+':00')<=90000;
+}
+
 // Share a recent public sample, then coalesce faster polls. Never expose the
 // list of privately refreshed symbols (or their distinct timestamps) via /live.
 export function createQuoteService({live=()=>({}),now=clock,request=fetch,auction=quotes}){
   const recent=new Map(),pending=new Map();
-  const age=(q,stamp)=>Date.parse(stamp.slice(0,19)+'Z')-Date.parse(q?.time+'Z');
   let timer;
   async function flush(){
     const jobs=new Map(pending),received=new Set();
-    const ids=[...jobs.keys()],symbols=new Map(ids.map(id=>[secid(id),id]));
-    try{
-      const rows=await fetchRows(ids,request);
-      const at=now();
-      for(const q of rows){
-        const id=symbols.get(q?.f13+'.'+q?.f12),item=quoteFields(q);
-        if(!id||!item||!item.previous||item.time.slice(0,10)!==at.slice(0,10)||age(item,at)<-5000||
-          (!indices.includes(id)&&(!(Number.isFinite(q.f5)&&q.f5>0)||Math.abs(q.f2*100-Math.round(q.f2*100))>1e-6)))continue;
-        const name=String(q.f14||id).replace(/[<>\r\n]/g,'').slice(0,20);
-        if(recent.get(id)?.time>item.time)continue;
+    const ids=[...jobs.keys()];
+    async function collect(batch,source,load){
+      const rows=await load().catch(()=>new Map()),at=now();
+      for(const id of batch){
+        const q=rows.get(id);
+        if(!validPrice(id,q,at)||recent.get(id)?.time>q.time)continue;
+        if(![q.open,q.high,q.low].every(x=>Number.isFinite(x)&&x>0)||
+           q.low>Math.min(q.open,q.price)||q.high<Math.max(q.open,q.price))continue;
+        recent.set(id,{...q,pct:100*(q.price/q.previous-1),source});
         received.add(id);
-        recent.set(id,{...item,name,lots:q.f5,high:q.f15,low:q.f16});
       }
+    }
+    try{
+      await collect(ids,'新浪',()=>sinaQuotes(ids,request));
+      const at=now(),time=at.slice(11,16);
+      // A pre-close price is provisional. Look for a confirmed session end.
+      const end=time>='15:00'?'15:00':time>='11:30'&&time<'13:00'?'11:30':'';
+      const missing=ids.filter(id=>!received.has(id)||end&&recent.get(id).time.slice(11,16)<end);
+      if(missing.length)await collect(missing,'腾讯',()=>quotes(missing,true,request,3000));
     }finally{
       for(const [id,job] of jobs){pending.delete(id);job.resolve(received.has(id))}
       timer=pending.size?setTimeout(()=>flush().catch(()=>{}),0):null;
@@ -98,11 +128,10 @@ export function createQuoteService({live=()=>({}),now=clock,request=fetch,auctio
     if(snapshot&&time>='09:20'&&time<'09:30')return auction(ids,true);
     const {tape}=live(),day=start.slice(0,10);
     for(const id of ids){
-      const q=tape?.stocks[id]??tape?.market[id];
-      if(tape?.day!==day||!q?.previous||!q.name)continue;
-      const stamp=day+'T'+q.time;
-      if(age({time:stamp},start)<-5000||(!indices.includes(id)&&Math.abs(q.price*100-Math.round(q.price*100))>1e-6))continue;
-      if(!recent.has(id)||recent.get(id).time<stamp)recent.set(id,{...q,time:stamp});
+      const q=tape?.stocks?.[id]??tape?.market?.[id];
+      if(tape?.day!==day||!q||!inSession(start))continue;
+      const item={...q,time:day+'T'+q.time,source:'东方财富'};
+      if(validPrice(id,item,start)&&(!recent.has(id)||recent.get(id).time<item.time))recent.set(id,item);
     }
 
     const needed=ids.filter(id=>{
@@ -113,9 +142,8 @@ export function createQuoteService({live=()=>({}),now=clock,request=fetch,auctio
     const missing=new Set(needed.filter((id,i)=>!received[i]));
     const end=now(),result=new Map();
     for(const id of ids){
-      const q=recent.get(id),ms=age(q,end);
-      if(!missing.has(id)&&q?.time.startsWith(end.slice(0,10))&&ms>=-5000&&(!inSession(end)||inSession(q.time)&&ms<=90000))
-        result.set(id,q);
+      const q=recent.get(id);
+      if(!missing.has(id)&&validPrice(id,q,end))result.set(id,q);
     }
     return result;
   };

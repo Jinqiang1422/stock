@@ -1,6 +1,8 @@
 import {tradingDay,following,inSession} from './calendar.mjs';
 import {clock} from './market.mjs';
 import {trade,replay,valuePortfolio} from './ledger.mjs';
+import {observation,reconcileJournals,writeJournal} from './holding-journal.mjs';
+import {randomUUID} from 'node:crypto';
 import {closedSlot,indicators,signalForPosition,signalText} from './signals.mjs';
 import {maxMonitorPositions,riskGate} from './risk.mjs';
 
@@ -19,31 +21,36 @@ export function reviewDate(bought) {
   return date;
 }
 export function parseQuotes(body, snapshot=false){
-  const result=new Map();
+  const result=new Map(),seen=new Set();
   for(const m of body.matchAll(/v_((?:sh|sz|bj)\d{6})="([^"\r\n]+)"/g)){
+    if(seen.has(m[1])){result.delete(m[1]);continue}
+    seen.add(m[1]);
     const v=m[2].split('~'),raw=v[30],price=Number(v[3]);
     if(v[2]!==m[1].slice(2)||!/^\d{14}$/.test(raw))continue;
     // Auction order books may not have a trade yet. They must never reach live stop checks.
     const auction=snapshot&&raw.slice(8,12)>='0920'&&raw.slice(8,12)<'0925';
-    const index=snapshot&&m[1]==='sh000300';
+    const index=snapshot&&['sh000300','sh000001','sz399001','sz399006'].includes(m[1]);
     if(!auction&&(!Number.isFinite(price)||price<=0))continue;
     if(!auction&&!index&&(!(Number(v[6])>0)||Math.abs(price*100-Math.round(price*100))>1e-6))continue;
     const time=raw.replace(/(....)(..)(..)(..)(..)(..)/,'$1-$2-$3T$4:$5:$6');
-    const extra=snapshot?{open:+v[5],lots:+v[6],bid:+v[9],ask:+v[19],high:+v[33],low:+v[34]}:{};
+    // Tencent reports STAR Market volume in shares, other A shares in lots.
+    const lots=+v[6]/(/^sh68[89]/.test(m[1])?100:1);
+    const extra=snapshot?{open:+v[5],lots,bid:+v[9],ask:+v[19],high:+v[33],low:+v[34]}:{};
     result.set(m[1],{time,price,...extra,...(+v[4]>0?{previous:+v[4]}:{}),name:v[1].replace(/[<>\r\n]/g,'').slice(0,20)});
   }
   return result;
 }
-export async function quotes(ids,snapshot=false){
+export async function quotes(ids,snapshot=false,request=fetch,timeout=7000){
   if(!ids.length||ids.some(id=>!/^(sh|sz|bj)\d{6}$/.test(id)))throw Error('股票代码无效');
-  const resp=await fetch('https://qt.gtimg.cn/q='+ids.join(','),{signal:AbortSignal.timeout(7000),redirect:'error',cache:'no-store'});
-  if(!resp.ok)throw Error('行情源暂不可用');
+  const resp=await request('https://qt.gtimg.cn/q='+ids.join(','),{signal:AbortSignal.timeout(timeout),redirect:'error',cache:'no-store'});
+  if(!resp.ok){await resp.body?.cancel();throw Error('行情源暂不可用')}
   return parseQuotes(new TextDecoder('gb18030').decode(await resp.arrayBuffer()),snapshot);
 }
-export function evaluate(p,q,now){
+export const quoteMaxAge=15000;
+export function evaluate(p,q,now,maxAge=quoteMaxAge){
   if(!q||!inSession(now)||!inSession(q.time)||!Number.isFinite(q.price)||q.price<=0||q.time.slice(0,10)!==now.slice(0,10)||p.bought>now.slice(0,10))return null;
   const age=Date.parse(now.slice(0,19)+'Z')-Date.parse(q.time+'Z');
-  if(!Number.isFinite(age)||age< -5000||age>90000)return null;
+  if(!Number.isFinite(age)||age< -5000||age>maxAge)return null;
   const {upper,lower}=levels(p.cost);
   const side=q.price>=upper?'profit':q.price<=lower?'loss':'';
   return {...q,side,pct:(q.price/p.cost-1)*100,id:p.id,boughtToday:p.bought===now.slice(0,10)};
@@ -61,6 +68,7 @@ export async function createMonitor({storage,notify,bound,stocks,stockById=id=>s
   // Legacy rows have no share counts. Leave them intact until explicitly completed.
   let list=Array.isArray(saved)?saved:saved.rows;
   let inactiveAlerts=saved.inactiveAlerts;
+  let journals=saved.journals??[];
   let trades=saved.trades??[],revision=saved.revision??0,book=replay(trades);
   let observed=new Map(),lastCheck='',warning='',queue=Promise.resolve(),busy=false;
   let referenceKey='',retryAt=0;
@@ -74,9 +82,9 @@ export async function createMonitor({storage,notify,bound,stocks,stockById=id=>s
     referenceKey='';
   }
   function displayPrice(p,stamp){
-    const prior=evaluate(p,lastPrices.get(p.id),stamp);
+    const prior=evaluate(p,lastPrices.get(p.id),stamp,90000);
     if(!prior||prior.time>stamp.slice(0,19))return null;
-    return {price:prior.price,date:prior.time.slice(0,10),time:prior.time.slice(11),cached:true};
+    return {price:prior.price,date:prior.time.slice(0,10),time:prior.time.slice(11),cached:true,...(prior.source?{source:prior.source}:{})};
   }
   let scanning=false;
   // At lunch or after close, value today's trades without treating a session-end
@@ -93,9 +101,9 @@ export async function createMonitor({storage,notify,bound,stocks,stockById=id=>s
     if(!end||!q||!Number.isFinite(q.price)||q.price<=0||typeof q.time!=='string'||q.time.slice(0,10)!==end.slice(0,10))return null;
     const seconds=(Date.parse(q.time+'Z')-Date.parse(end+'Z'))/1000;
     return seconds>=-90&&q.time<=stamp.slice(0,19)?
-      {price:q.price,date:end.slice(0,10),time:q.time.slice(11),...(seconds<0?{cached:true}:{})}:null;
+      {price:q.price,date:end.slice(0,10),time:q.time.slice(11),...(q.source?{source:q.source}:{}),...(seconds<0?{cached:true}:{})}:null;
   }
-  const save=async (next,entries=trades,calculated=book,changed=false)=>{
+  const save=async (next,entries=trades,calculated=book,changed=false,notes=journals)=>{
     const version=revision+Number(changed);
     // A sale can be voided even after restart. Keep today's detached marks in
     // the same encrypted write as the trade, without retaining a closed position.
@@ -115,7 +123,8 @@ export async function createMonitor({storage,notify,bound,stocks,stockById=id=>s
       });
     }
     const archive=Object.keys(detached).length?{date,byId:detached}:null;
-    await storage.save({rows:next,trades:entries,revision:version,...(archive?{inactiveAlerts:archive}:{})});
+    await storage.save({rows:next,trades:entries,revision:version,...(notes.length?{journals:notes}:{}),...(archive?{inactiveAlerts:archive}:{})});
+    journals=notes;
     inactiveAlerts=archive;
     list=next;trades=entries;book=calculated;revision=version;
   };
@@ -148,10 +157,13 @@ export async function createMonitor({storage,notify,bound,stocks,stockById=id=>s
   async function status(){
     const enabled=await bound(),stamp=now();
     const rows=list.map(p=>{
-      const q=evaluate(p,observed.get(p.id),stamp);
-      return {...p,...levels(p.cost),review:reviewDate(p.bought),quote:q,technical:technical(p,q,stamp),reference:q?null:reference(observed.get(p.id),breakEnd(stamp),stamp)??displayPrice(p,stamp)};
+      // Keep the last verified poll visible until the next 15 s check. Both
+      // alert paths independently enforce the stricter age at evaluation.
+      const q=evaluate(p,observed.get(p.id),stamp,quoteMaxAge+15000);
+      return {...p,...levels(p.cost),review:reviewDate(p.bought),observation:observation(p,book,journals,stamp.slice(0,10)),
+        quote:q,technical:technical(p,q,stamp),reference:q?null:reference(observed.get(p.id),breakEnd(stamp),stamp)??displayPrice(p,stamp)};
     });
-    return {asOf:stamp.slice(0,19),active:inSession(stamp),bound:enabled,lastCheck,warning,revision,technicalEnabled:!!getBars,
+    return {asOf:stamp.slice(0,19),active:inSession(stamp),bound:enabled,lastCheck,warning,revision,technicalEnabled:!!getBars,hasJournals:!!journals.length,
       ...valuePortfolio(rows,book,stocks(),marketDate(),stamp.slice(0,10))};
   }
   async function poll(){
@@ -179,12 +191,13 @@ export async function createMonitor({storage,notify,bound,stocks,stockById=id=>s
     try{results=await getQuotes(list.map(p=>p.id))}catch{results=new Map()}
     const stamp=now(),day=stamp.slice(0,10);
     if(!inSession(stamp))return;
-    lastCheck=stamp.slice(0,19);observed=results;
+    lastCheck=stamp.slice(0,19);observed=new Map();
     const events=[];let invalid=0;
     for(const p of list){
       const q=evaluate(p,results.get(p.id),stamp);
       if(!q){invalid++;continue}
-      lastPrices.set(p.id,{price:q.price,time:q.time});
+      observed.set(p.id,results.get(p.id));
+      lastPrices.set(p.id,{price:q.price,time:q.time,source:q.source});
       const mark=p[q.side];
       if(!q.side)continue;
       if(!due(mark,stamp))continue;
@@ -263,10 +276,19 @@ export async function createMonitor({storage,notify,bound,stocks,stockById=id=>s
   }
   async function request(input){
     if(input.op==='status')return status();
+    if(input.op==='journals')return {journals:input.id?journals.filter(j=>j.id===input.id):journals};
     const response=await serial(async()=>{
       const existing=list.find(p=>p.id===input.id);
-      if(input.revision!==revision && (input.revision!==undefined||['trade','correct','void'].includes(input.op)))
+      if(input.revision!==revision && (input.revision!==undefined||['trade','correct','void','observe'].includes(input.op)))
         return {problem:'交易记录已更新，请关闭窗口刷新后再试。'};
+      if(input.op==='observe'){
+        if(!existing)return {problem:'当前没有这只持仓，请刷新后再试'};
+        let notes;
+        try{notes=writeJournal(journals,existing,book,input,now().slice(0,10))}
+        catch(e){return {problem:e.message}}
+        await save(list,trades,book,true,notes);
+        return {revision};
+      }
       if(['trade','correct','void'].includes(input.op)){
         const original=trades.find(t=>t.key===input.key);
         if(input.op!=='trade'&&(!original||original.id!==input.id))return {problem:'找不到这笔交易'};
@@ -288,19 +310,25 @@ export async function createMonitor({storage,notify,bound,stocks,stockById=id=>s
         }catch(e){return {problem:e.message}}
         const a=calculated.accounts.get(input.id);
         const next=list.filter(p=>p!==existing);
+        let notes=reconcileJournals(journals,input.id,book,calculated);
         if(a?.qty){
           if(next.length>=30)return {problem:'最多可监控 30 只股票'};
           const row={id:a.id,name:stock.name,cost:a.cost,bought:a.bought};
+          if(input.op==='trade'&&(!existing||legacy)&&!notes.some(j=>j.key===a.roundKey)){
+            try{notes=writeJournal(notes,row,calculated,input)}
+            catch(e){return {problem:e.message}}
+          }
           if(existing)next.splice(list.indexOf(existing),0,{...existing,...row});
           else next.push(row);
         }
-        await save(next,entries,calculated,true);
+        await save(next,entries,calculated,true,notes);
         if(!a?.qty)clearPrice(input.id);
       }else if(book.accounts.has(input.id)){
         return {problem:'请通过交易明细更正记录或登记卖出'};
       }else if(input.op==='remove'){
         if(!existing)return {problem:'该持仓已移除'};
-        await save(list.filter(p=>p!==existing),trades,book,true);clearPrice(input.id);
+        const notes=journals.map(j=>j.key==='legacy-'+input.id?{...j,key:randomUUID()}:j);
+        await save(list.filter(p=>p!==existing),trades,book,true,notes);clearPrice(input.id);
       }else if(input.op==='add'||input.op==='edit'){
         let p;try{p=position(input,now().slice(0,10))}catch(e){return {problem:e.message}}
         const s=stockById(p.id);
@@ -313,7 +341,7 @@ export async function createMonitor({storage,notify,bound,stocks,stockById=id=>s
       }else return {problem:'不支持的操作'};
       warning='';return status();
     });
-    if(!response.problem&&input.op!=='remove')void tick();
+    if(!response.problem&&!['remove','observe'].includes(input.op))void tick();
     return response;
   }
   function positions(){

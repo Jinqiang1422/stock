@@ -16,13 +16,15 @@ function validNumber(value,pattern) {
   return ['number','string'].includes(typeof value) && pattern.test(String(value));
 }
 export function trade(input,stock,today,original) {
-  const {date,price,qty,fee=0,side}=input;
+  const {date,price,qty,fee=0,side,reason=original?.reason??''}=input;
   if (!['buy','sell','opening'].includes(side)) throw Error('请选择交易方向');
   if (typeof date!=='string'||date<'1990-12-19'||date>today||!tradingDay(date)) throw Error('请填写已发生的交易日');
   if (!validNumber(price,/^\d{1,6}(\.\d{1,4})?$/)||+price<.01) throw Error('每股价格至少 0.01 元，最多四位小数');
   if (!validNumber(qty,/^[1-9]\d{0,8}$/)) throw Error('股数须为正整数，最多九位');
   if (!validNumber(fee,/^\d{1,9}(\.\d{1,2})?$/)|| (side==='opening' && +fee!==0)) throw Error('费用须为非负金额，最多两位小数，期初成本已含费用');
-  return {key:original?.key??randomUUID(),id:stock.id,name:stock.name,side,date,price:+price,qty:+qty,fee:+fee};
+  if (typeof reason!=='string'||reason.length>200) throw Error('操作理由须为不超过 200 字的文本');
+  const note=reason.trim();
+  return {key:original?.key??randomUUID(),id:stock.id,name:stock.name,side,date,price:+price,qty:+qty,fee:+fee,...(note?{reason:note}:{})};
 }
 
 // Stable sort keeps entry order within a trading day, including after corrections.
@@ -49,13 +51,14 @@ export function replay(trades) {
       a.available-=t.qty;
     } else {
       if (t.side==='opening' && a.date) throw Error('期初持仓必须是该股第一笔记录');
+      if (!a.qty) {a.roundKey=t.key;a.started=t.date}
       a.basis=safe(a.basis+amount+fee);
       a.qty=safe(a.qty+t.qty);
       a.bought=t.date;
     }
     a.date=t.date;
     a.cost=a.qty ? rounded(BigInt(a.basis)*100n,BigInt(a.qty))/10000 : null;
-    history.push({...t,amount:amount/100,pnl:pnl===null?null:pnl/100,balance:a.qty,avgCost:a.cost});
+    history.push({...t,roundKey:a.roundKey,amount:amount/100,pnl:pnl===null?null:pnl/100,balance:a.qty,avgCost:a.cost});
   }
   return {accounts,history:history.reverse(),realized};
 }
@@ -65,7 +68,7 @@ export function valuePortfolio(rows,book,stocks,marketDate,today) {
   const positions=rows.map(p=>{
     const a=book.accounts.get(p.id);
     const stock=stocks.find(s=>s.id===p.id),close=stock?.close;
-    const mark=p.quote?{price:p.quote.price,date:today,time:p.quote.time.slice(11)}:
+    const mark=p.quote?{price:p.quote.price,date:today,time:p.quote.time.slice(11),...(p.quote.source?{source:p.quote.source}:{})}:
       p.reference??(marketDate>=(a?.date??p.bought)&&close>0?{price:close,date:marketDate,...(stock.traded===false?{reference:true}:{})}:null);
     const price=mark?.price??null;
     if (!a) {missing++;return {...p,mark,qty:null}}

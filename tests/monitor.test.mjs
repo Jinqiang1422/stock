@@ -82,6 +82,20 @@ test('云端模拟多次冷启动共享去重，盘中每分钟四次采样',asy
  await runWatch(e,conf);await runWatch(e,conf);assert.equal(count,8);assert.equal(messages.length,1);
 });
 
+test('超过一个轮询周期不触发止损，来源随最近有效价暂估保留',async()=>{
+ let stamp=time,sent=0;
+ const m=await createMonitor({storage:memory([p]),stocks:()=>[s],now:()=>stamp,
+   bound:async()=>true,notify:async()=>{sent++},
+   getQuotes:async()=>new Map([[p.id,{...quote(stamp===time?10:9,time),source:'新浪'}]])});
+ await m.tick();assert.equal((await m.request({op:'status'})).rows[0].mark.source,'新浪');
+ stamp=day+'T10:00:16';
+ assert.ok((await m.request({op:'status'})).rows[0].quote);
+ await m.tick();
+ const row=(await m.request({op:'status'})).rows[0];
+ assert.equal(row.quote,null);assert.equal(row.mark.price,10);assert.equal(row.mark.source,'新浪');
+ assert.ok(row.mark.cached);assert.equal(sent,0);
+});
+
 test('盘中漏报只按 90 秒内最近有效价暂估，过期不沿用且不补发信号',async()=>{
  let stamp=time,live=true,enabled=false,sent=0;
  const m=await createMonitor({storage:memory([p]),stocks:()=>[s],now:()=>stamp,

@@ -46,7 +46,7 @@ async function showSources(){
   const stage=s.stageStep?'更新中 · '+s.stageStep:s.stage?
     s.stage+lag(s.stage)+' · 成分股覆盖 '+s.covered+' / '+s.groups+' 个行业':'暂无有效记录';
   const rows=[
-    ['盘中报价','东方财富 · 每分钟',s.liveAt?stamp(s.liveAt):s.phase==='active'?'等待有效报价':'当前未提供盘中报价'],
+    ['全市场报价','东方财富 · 每分钟',s.liveAt?stamp(s.liveAt):s.phase==='active'?'等待有效报价':'当前未提供盘中报价'],
     ['主力资金','东方财富 · 每分钟',(s.flowClose?'仅盘后榜 · '+stamp(s.flowClose):stamp(s.flowAt)+lag(s.flowAt?.slice(0,10)))+
       (s.flowCoverage?' · '+flowCoverageText(s.flowCoverage)+'（已结束的交易分钟）':'')],
     ['每日精选、AI 选股与投研',s.unified?'统一收盘快照 · 东方财富定股票池与估值，新浪核对量价':'旧版快照 · 等待收盘核验',s.close+' · '+s.total+' 只'+(s.traded?'，有成交 '+s.traded+' 只':'')+' · 更新于 '+stamp(s.updated)+(s.revision?' · 版本 '+s.revision.slice(0,8):'')],
@@ -59,7 +59,7 @@ async function showSources(){
   ];
   panel.innerHTML='<p>北京时间 '+esc(stamp(s.now))+' · 盘中报价独立展示，评分与回测只使用已核验的收盘数据。</p>'+
     rows.map(([title,source,value])=>`<div class="source-row"><strong>${esc(title)}</strong><span>${esc(source)}</span><div>${esc(value)}</div></div>`).join('')+
-    '<p>持仓每 15 秒、盯盘每 30 秒检查东方财富报价，按需合并补采。技术信号共用已结束的新浪 5 分钟线。腾讯补充指数分时与集合竞价。财报、公告与解禁按披露更新。</p>'+
+    '<p>持仓每 15 秒、盯盘每 30 秒检查，共享 10 秒内的行情。需要补采时先查新浪，缺失或延迟时按股改查腾讯。技术信号共用已结束的新浪 5 分钟线。腾讯补充指数分时与集合竞价。财报、公告与解禁按披露更新。</p>'+
     '<button class="link" data-action="method">查看选股逻辑</button>';
 }
 function paintPrices(state){

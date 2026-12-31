@@ -110,7 +110,8 @@ if(build){
       if(['/api/checkpoints','/api/live','/api/evidence','/api/aistock4a','/api/sequoia','/api/serenity','/api/feishu','/api/positions','/api/research','/api/ai-screen','/api/radar','/api/unlocks','/api/pulse'].includes(req.url)){
         if(req.method!=='POST'||req.headers['x-local']!=='1'||req.headers.origin!=='http://'+req.headers.host||req.headers['content-type']!=='application/json')return send({},403);
         let body='';req.setEncoding('utf8');
-        for await(const chunk of req){body+=chunk;if(body.length>(req.url==='/api/aistock4a'?96000:2048))return send({},413)}
+        const maxBody=req.url==='/api/aistock4a'?96000:req.url==='/api/positions'?8192:2048;
+        for await(const chunk of req){body+=chunk;if(body.length>maxBody)return send({},413)}
         let input;try{input=JSON.parse(body)}catch{return send({},400)}
         if(['/api/evidence','/api/ai-screen','/api/research','/api/pulse'].includes(req.url)&&
           (input?.date!==data.date||input.revision!==data.revision||input.decisionId!==data.decisionId))return send(stale,409);
@@ -206,7 +207,7 @@ if(build){
         }
         if(req.url==='/api/positions'){
           if(!monitor)return send({problem:'持仓解密失败，请使用原 Windows 账户启动看板。'},503);
-          if(!['status','add','edit','remove','trade','correct','void'].includes(input?.op))return send({},400);
+          if(!['status','add','edit','remove','trade','correct','void','observe','journals'].includes(input?.op))return send({},400);
           try{
             const snapshot=data;
             const result=await monitor.request(input);

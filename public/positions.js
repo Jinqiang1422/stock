@@ -55,11 +55,12 @@ const moneyFormat=new Intl.NumberFormat('zh-CN',{minimumFractionDigits:2,maximum
 const cashText=n=>Number.isFinite(n)?moneyFormat.format(n):'—';
 const profitText=n=>n>0?'+'+cashText(n):cashText(n);
 const tradeLabels={opening:'期初',buy:'买入',sell:'卖出'};
+const tradeLabel=t=>t.side==='buy'&&t.balance===t.qty?'建仓':tradeLabels[t.side];
 let tradeFilter='',tradeLimit=20;
 function holdingRow(p){
  const legacy=p.qty==null;
  const ratio=legacy?(p.mark?(p.mark.price/p.cost-1)*100:null):p.returnPct;
- const priced=p.mark?`${fix(p.mark.price)}<small>${p.mark.cached?'暂估 ':''}${p.mark.time||p.mark.date.slice(5)+(p.mark.reference?' 无成交参考':' 收盘')}</small>`:'—';
+ const priced=p.mark?`${fix(p.mark.price)}<small>${p.mark.cached?'暂估 ':''}${p.mark.time||p.mark.date.slice(5)+(p.mark.reference?' 无成交参考':' 收盘')}</small>${p.mark.source?'<small>'+esc(p.mark.source)+'</small>':''}`:'—';
  const actions=legacy?`<button class="blue" data-opening="${p.id}">补录股数</button><button class="muted" data-remove="${p.id}">移除</button>`:
    `<button class="blue" data-buy="${p.id}">买入</button><button class="blue" data-sell="${p.id}">卖出</button>`;
  return `<tr><td><button class="stocklink" data-action="stock" data-id="${p.id}">${esc(p.name)}</button><small>${code(p.id)} · ${p.bought}</small>${p.review?`<small>第 20 日复核 ${p.review}</small>`:''}</td>
@@ -83,11 +84,12 @@ function ledgerPanel(trades){
  ${shown.length?`<div class="scroll"><table><thead><tr><th>股票 / 成交日</th><th>方向</th><th>成交价</th><th>股数</th><th>成交额</th><th>税费</th><th>本笔盈亏</th><th>剩余股数 / 成本</th><th>操作</th></tr></thead>
  <tbody>${shown.slice(0,tradeLimit).map(t=>`<tr>
  <td><b>${esc(t.name)}</b> ${code(t.id)}<small>${t.date}</small></td>
- <td data-label="方向"><b class="${t.side==='sell'?'down':t.side==='buy'?'up':'muted'}">${tradeLabels[t.side]}</b></td>
+ <td data-label="方向"><b class="${t.side==='sell'?'down':t.side==='buy'?'up':'muted'}">${tradeLabel(t)}</b></td>
  <td data-label="成交价">${t.price}</td><td data-label="股数">${t.qty}</td><td data-label="成交额">${cashText(t.amount)}</td>
  <td data-label="税费">${cashText(t.fee)}</td><td data-label="本笔盈亏" class="${color(t.pnl)}">${profitText(t.pnl)}</td>
  <td data-label="剩余股数 / 成本">${t.balance}<small>${t.avgCost??'已清仓'}</small></td>
- <td><button class="blue" data-correct="${t.key}">更正</button><button class="muted" data-void="${t.key}">撤销</button></td></tr>`).join('')}</tbody></table></div>
+ <td><button class="blue" data-correct="${t.key}">更正</button><button class="muted" data-void="${t.key}">撤销</button></td></tr>
+ ${t.reason?`<tr class="tradeReason"><td colspan="9"><span class="muted">操作理由</span> <span>${esc(t.reason)}</span></td></tr>`:''}`).join('')}</tbody></table></div>
  ${shown.length>tradeLimit?'<button id="moreTrades" class="blue">加载更多交易</button>':''}`:'<p class="tradeHint">登记买入和卖出后，可在这里查看每笔成交、税费和盈亏。清仓后仍保留记录。</p>'}</section>`;
 }
 function signalPanel(rows,active,mark){
@@ -145,6 +147,78 @@ function portfolioPanel({review:r,reviewError}){
  <div class="prControl">${Object.entries(panes).map(([k,v])=>`<button data-pr="${k}" aria-expanded="${reviewTab===k}" aria-controls="prDetails">${v} ${reviewTab===k?'−':'+'}</button>`).join('')}</div>
  <div id="prDetails" ${content?'':'hidden'}>${content}</div></section>`;
 }
+const holdingDecision={hold:'继续持有',exit:'不再持有'};
+function planFields(plan,includeReason=true){
+ return `${includeReason?`<label>买入理由<textarea id="planReason" maxlength="200" rows="2" required placeholder="当时为什么买入？哪些事实支持这个判断？">${esc(plan?.reason??'')}</textarea></label>`:''}
+ <label>预期持有时间（交易日）<input type="number" id="planDays" min="1" max="9999" step="1" required placeholder="从本轮建仓日算起，例如 10" value="${plan?.days??''}"></label>
+ <label>什么情况下承认自己判断错了？<textarea id="planInvalid" maxlength="200" rows="2" required placeholder="写下可核对的条件，例如收盘跌破前低，或核心订单取消">${esc(plan?.invalid??'')}</textarea></label>`;
+}
+function readHoldingPlan(reason){
+ return {reason:reason.trim(),days:$('#planDays').valueAsNumber,invalid:$('#planInvalid').value.trim()};
+}
+function holdingPeriod(o){
+ const days=o.plan?.days;
+ return `已持有 ${o.held} 个交易日${days?' · 计划 '+days+' 日':''}${days&&o.held>=days?` <b class="up">${o.held===days?'到期复核':'超期 '+(o.held-days)+' 日'}</b>`:''}`;
+}
+function observationPanel(rows){
+ if(!rows.length)return '';
+ const pending=rows.filter(p=>!p.observation.today).length;
+ return `<section class="surface holdingJournal"><div class="listhead"><h2>持仓观察</h2>
+ <span class="muted">${portfolio.asOf.slice(0,10)} · ${pending?pending+' 只待记录':'今日已全部记录'}</span></div>
+ ${rows.map(p=>{
+   const o=p.observation,d=o.today;
+   return `<article><div><b>${esc(p.name)}</b><small>${holdingPeriod(o)}</small></div>
+   <div class="observeSummary">${d?`<b class="${d.decision==='exit'?'up':'blue'}">${holdingDecision[d.decision]}</b> ${esc(d.reason)}`:
+     o.plan?`<span class="muted">买入理由</span> ${esc(o.plan.reason)}<br><span class="muted">认错条件</span> ${esc(o.plan.invalid)}`:'待补写买入理由、持有时间和认错条件'}
+   ${!d&&o.lastDate?`<small>上次记录 ${o.lastDate}</small>`:''}</div>
+   <div class="observeActions"><button class="blue" data-observe="${p.id}">${d?'修改今日观察':o.plan?'记录今日观察':'补写持仓计划'}</button>
+   ${o.count?`<button class="muted" data-history="${p.id}">历史 ${o.count}</button>`:''}</div></article>`;
+ }).join('')}</section>`;
+}
+function editObservation(p){
+ const {revision,asOf}=portfolio,date=asOf.slice(0,10),o=p.observation,d=o.today;
+ const mark=p.mark,quote=mark?`${mark.date} ${mark.time||'收盘'} · ${fix(mark.price)} 元${mark.source?' · '+mark.source:''}${mark.cached||mark.reference?'（暂估）':''}`:'暂无有效报价';
+ dialog(esc(p.name)+' · 持仓观察',`<form id="observationForm" class="doc" autocomplete="off">
+ <p>本轮建仓 ${o.start} · ${holdingPeriod(o)}</p>
+ <div class="planFields">${planFields(o.plan??{reason:o.initialReason})}</div>
+ <h3>今日是否继续持有？ <small class="muted">${date}</small></h3>
+ <div class="observeFacts">${esc(quote)}${p.technical?`<br>技术信号 · ${esc(p.technical.label)} · ${esc(p.technical.reason)}`:''}</div>
+ <div class="observeChoice" role="radiogroup" aria-label="今日是否继续持有">${Object.entries(holdingDecision).map(([value,label])=>`<label><input type="radio" name="decision" value="${value}" required ${d?.decision===value?'checked':''}>${label}</label>`).join('')}</div>
+ <label>今日判断理由<textarea id="dailyReason" maxlength="200" rows="3" required placeholder="买入依据还成立吗？认错条件是否触发？写下今天的证据。">${esc(d?.reason??'')}</textarea></label>
+ <p>全部必填，每项文字最多 200 字。仅记录判断，不会卖出。当天可修改，次日重新判断。</p>
+ <div class="up" role="status" id="observeError"></div><button class="primary">保存今日观察</button></form>`);
+ const form=$('#observationForm'),btn=form.querySelector('.primary'),error=$('#observeError');
+ form.onsubmit=async event=>{
+   event.preventDefault();
+   if(btn.disabled)return;
+   btn.disabled=true;
+   try{
+     await positionsApi({op:'observe',revision,id:p.id,date,plan:readHoldingPlan($('#planReason').value),
+       decision:form.elements.decision.value,reason:$('#dailyReason').value.trim()});
+     if(form.isConnected)$('#modal').close();
+     notice('已保存今日持仓观察');await refreshPositions();
+   }catch(e){error.textContent=e.message;btn.disabled=false}
+ };
+}
+function planSummary(plan){
+ return `<div class="observePlan">买入理由 · ${esc(plan.reason)}<br>预期持有 · ${plan.days} 个交易日<br>认错条件 · ${esc(plan.invalid)}</div>`;
+}
+const samePlan=(a,b)=>a.reason===b.reason&&a.days===b.days&&a.invalid===b.invalid;
+async function journalHistory(id){
+ dialog('持仓观察历史','<div class="doc" id="journalHistory">正在读取…</div>');
+ const area=$('#journalHistory');
+ try{
+   const {journals}=await positionsApi({op:'journals',id});
+   area.innerHTML=journals.map(j=>{
+     const active=portfolio.rows.some(p=>p.observation.key===j.key);
+     return `<details ${id||journals.length===1?'open':''}><summary>${esc(j.name)} · ${j.start} 建仓 · ${active?'持仓中':'已归档'} · ${j.entries.length} 天</summary>
+     ${planSummary(j.plan)}
+     ${samePlan(j.initialPlan,j.plan)?'':`<details><summary>查看最初计划</summary>${planSummary(j.initialPlan)}</details>`}
+     ${j.entries.map(e=>`<article><b>${e.date} · ${holdingDecision[e.decision]}</b><div>${esc(e.reason)}</div>
+     ${samePlan(e.plan,j.plan)?'':`<details><summary>查看当日计划</summary>${planSummary(e.plan)}</details>`}</article>`).join('')}</details>`;
+   }).join('')||'暂时没有观察记录';
+ }catch(e){area.textContent=e.message}
+}
 function paintPositions(){
  const {active,bound,rows,lastCheck,warning,trades,summary:s,revision}=portfolio;
  const area=$('#portfolio');if(!area)return;
@@ -152,7 +226,7 @@ function paintPositions(){
  $('#newPosition').disabled=false;
  const mark={sent:'飞书已接收',failed:'发送失败，触发持续时重试',unknown:'未确认送达，请检查群消息'};
  const cached=rows.filter(p=>p.mark?.cached).length;
- const status=!rows.length?'暂无持仓':active?'盘中检查中':'非监控时段';
+ const status=!rows.length?'暂无持仓':active?'有效报价 '+rows.filter(p=>p.quote).length+' / '+rows.length:'非监控时段';
  const markup=`<section class="surface pnlSummary"><div class="stats">
  ${[['持仓市值',s.value],['当日盈亏',portfolio.review?.daily],['浮动盈亏',s.floating],['累计已实现盈亏',s.realized],['累计总盈亏',s.total]].map(([label,n],i)=>`<div><span>${label}（元）</span><b class="${i?color(n):''}">${i?profitText(n):cashText(n)}</b></div>`).join('')}</div>
  <div class="monitorLine"><span>${ico('chart',17)} ${status}${active&&lastCheck?' · '+esc(lastCheck.slice(11)):''}</span><span>每 15 秒检查 · 止盈 +10% / 止损 −5%</span><button class="link" data-action="feishu">飞书${bound?'已绑定':'未绑定'} ${ico('arrow',14)}</button></div></section>
@@ -161,6 +235,8 @@ function paintPositions(){
  ${!bound?'<p class="warning">飞书尚未绑定，无法发送持仓提醒。</p>':''}${warning&&active?`<p class="warning">${esc(warning)}${cached?`其中 ${cached} 只用 90 秒内最近有效价暂估盈亏。`:''}</p>`:''}
  <div class="surface list positionList"><div class="listhead"><h2>我的持仓 <span class="muted">${rows.length} 只</span></h2><span class="muted">手动记账 · 单位为元、股</span></div>
  ${!rows.length?`<div class="empty"><span class="signal blue">${ico('target',32)}</span><h2>${trades.length?'当前已清仓':'还没有登记持仓'}</h2><p>按已成交的价格和股数记账，自动计算成本、盈亏与提醒价。</p><button class="primary" id="firstPosition">登记买入</button></div>`:`<div class="scroll"><table><thead><tr><th>股票 / 最近买入</th><th>持有 / 可卖</th><th>每股成本</th><th>现价 / 市值</th><th>浮动盈亏</th><th>已实现盈亏</th><th>止盈 / 止损</th><th>操作</th></tr></thead><tbody>${rows.map(holdingRow).join('')}</tbody></table></div>`}</div>
+ ${observationPanel(rows)}
+ ${portfolio.hasJournals?'<button class="link journalHistoryLink" data-history="">查看全部观察历史（含已清仓）</button>':''}
  ${portfolioPanel(portfolio)}
  ${signalPanel(rows,active,mark)}
  ${rows.length?`<section class="surface list positionList unlockBox"><div class="listhead"><h2>持仓解禁提醒</h2><span class="muted">未来 30 天</span></div>${unlockSummary(rows.map(p=>p.id))}</section>`:''}
@@ -186,6 +262,8 @@ function paintPositions(){
    area.querySelector(selector)?.focus({preventScroll:true});
  };
  if($('#firstPosition'))$('#firstPosition').onclick=()=>editPosition();
+ area.querySelectorAll('[data-observe]').forEach(b=>b.onclick=()=>editObservation(rows.find(p=>p.id===b.dataset.observe)));
+ area.querySelectorAll('[data-history]').forEach(b=>b.onclick=()=>journalHistory(b.dataset.history||undefined));
  if($('#tradeFilter'))$('#tradeFilter').onchange=e=>{tradeFilter=e.target.value;tradeLimit=20;paintPositions()};
  if($('#moreTrades'))$('#moreTrades').onclick=()=>{tradeLimit+=20;paintPositions()};
  for(const side of ['opening','buy','sell'])area.querySelectorAll('[data-'+side+']').forEach(b=>b.onclick=()=>editPosition(rows.find(p=>p.id===b.dataset[side]),side));
@@ -196,7 +274,7 @@ function paintPositions(){
  area.querySelectorAll('[data-void],[data-remove]').forEach(b=>b.onclick=async()=>{
    const t=trades.find(x=>x.key===b.dataset.void);
    const p=rows.find(x=>x.id===b.dataset.remove);
-   if(!confirm(t?`撤销 ${t.name} ${t.date} 的${tradeLabels[t.side]}记录（${t.qty} 股）？后续持仓和盈亏将重新计算。`:`移除 ${p.name} 的原持仓并停止监控？此操作不记录卖出和盈亏。`))return;
+   if(!confirm(t?`撤销 ${t.name} ${t.date} 的${tradeLabel(t)}记录（${t.qty} 股）？后续持仓和盈亏将重新计算。`:`移除 ${p.name} 的原持仓并停止监控？此操作不记录卖出和盈亏。`))return;
    b.disabled=true;
    try{await positionsApi(t?{op:'void',key:t.key,id:t.id,revision}:{op:'remove',id:p.id,revision});notice(t?'已撤销并重新计算':'已移除原持仓')}
    catch(e){notice(e.message)}
@@ -206,7 +284,9 @@ function paintPositions(){
 function editPosition(p,side='buy',original=null){
  const today=cnClock().slice(0,10),revision=portfolio.revision;
  const opening=side==='opening',selling=side==='sell';
- const title=original?'更正'+tradeLabels[side]+'记录':opening?'补录期初持仓':'登记'+tradeLabels[side];
+ const title=original?'更正'+tradeLabel(original)+'记录':opening?'补录期初持仓':'登记'+tradeLabels[side];
+ const reasonHint=selling?'例如，跌破计划止损价，按计划退出':opening?'补充当时建仓的依据':
+   p&&!original?'例如，回踩支撑位后企稳，按计划加仓':'记录建仓或买入的依据，以及何时重新评估';
  const hint=opening?'按原成本与买入日补录当时持有的股数，已含费用。期初记录之前的盈亏不计入。':
    original?'保存后将按日期重新计算后续交易和盈亏。':
    selling?`持有 ${p.qty} 股，今天可卖 ${p.available} 股。请按实际成交填写，清仓后保留交易明细。`:
@@ -217,19 +297,31 @@ function editPosition(p,side='buy',original=null){
  <label>${opening?'持仓':'成交'}股数（股）<input id="posQty" type="number" min="1" step="1" max="999999999" required placeholder="填写实际股数" value="${original?.qty??''}"></label></div>
  <div class="posPair"><label>${opening?'买入':'成交'}日期<input type="date" id="posDate" required max="${today}" value="${original?.date??(opening?p.bought:today)}"></label>
  <label>税费合计（元）<input id="posFee" type="number" min="0" max="999999999.99" step="0.01" placeholder="0.00" value="${original?.fee??''}" ${opening?'disabled':''}></label></div>
+ <label><span id="reasonTitle">操作理由</span> <span class="muted" id="reasonLimit">选填 · 最多 200 字</span><textarea id="posReason" rows="2" maxlength="200" placeholder="${reasonHint}">${esc(original?.reason??'')}</textarea></label>
+ <fieldset id="entryPlan" class="planFields" hidden disabled>${planFields(null,false)}</fieldset>
  <div class="posPreview"><div>${opening?'期初金额':'成交额'}（元）<b id="grossValue">—</b></div><div>${selling?'净收款':opening?'每股成本':'总支出'}（元）<b class="blue" id="netValue">—</b></div></div>
  <p>${hint} 仅记账，不会下单。</p>
  <div class="up" role="status" id="posError"></div><button class="primary">${original?'保存更正':opening?'保存期初持仓':'确认记录'+tradeLabels[side]}</button></form>`);
  const form=$('#posForm'),sym=$('#posSymbol'),cost=$('#posCost'),qty=$('#posQty'),fee=$('#posFee'),box=$('#posOptions'),error=$('#posError');let id=p?.id;
- const choose=s=>{id=s.id;sym.value=s.name+' '+code(id);box.hidden=true;cost.focus()};
+ const entryPlan=$('#entryPlan'),reason=$('#posReason');
+ function syncPlan(){
+   const held=portfolio.rows.find(row=>row.id===id);
+   const needed=!original&&!selling&&(opening?!held?.observation.plan:!held);
+   entryPlan.hidden=entryPlan.disabled=!needed;
+   reason.required=needed;
+   $('#reasonTitle').textContent=needed?'买入理由':'操作理由';
+   $('#reasonLimit').textContent=needed?'持仓计划必填 · 最多 200 字':'选填 · 最多 200 字';
+ }
+ syncPlan();
+ const choose=s=>{id=s.id;sym.value=s.name+' '+code(id);box.hidden=true;syncPlan();cost.focus()};
  sym.oninput=()=>{
-   const q=sym.value.trim().toLowerCase();id=null;box.hidden=!q;if(!q)return;
+   const q=sym.value.trim().toLowerCase();id=portfolio.rows.find(row=>[row.id,code(row.id),row.name.toLowerCase()].includes(q))?.id;syncPlan();box.hidden=!q;if(!q)return;
    const list=matchStocks(q,6);
    box.innerHTML=list.map(s=>`<button type="button">${esc(s.name)} ${fullCode(s.id)}</button>`).join('')||'<p>没有匹配的股票</p>';
    [...box.querySelectorAll('button')].forEach((b,i)=>b.onclick=()=>choose(list[i]));
  };
  sym.onkeydown=e=>{if(e.key==='Enter'&&!box.hidden){e.preventDefault();box.querySelector('button')?.click()}};
- const match=()=>{if(!id){const q=sym.value.trim().toLowerCase();id=db.stocks.find(s=>s.id===q||code(s.id)===q||s.name.toLowerCase()===q)?.id}box.hidden=true};
+ const match=()=>{if(!id){const q=sym.value.trim().toLowerCase();id=db.stocks.find(s=>s.id===q||code(s.id)===q||s.name.toLowerCase()===q)?.id}syncPlan();box.hidden=true};
  cost.onfocus=match;
  function preview(){
    const valid=cost.validity.valid&&qty.validity.valid&&fee.validity.valid;
@@ -243,7 +335,8 @@ function editPosition(p,side='buy',original=null){
   const btn=form.querySelector('.primary');if(btn.disabled)return;
   btn.disabled=true;
   try{
-    await positionsApi({op:original?'correct':'trade',revision,id,key:original?.key,side,price:cost.value,qty:qty.value,fee:fee.value||0,date:$('#posDate').value});
+    await positionsApi({op:original?'correct':'trade',revision,id,key:original?.key,side,price:cost.value,qty:qty.value,fee:fee.value||0,date:$('#posDate').value,
+      reason:reason.value,plan:entryPlan.disabled?undefined:readHoldingPlan(reason.value)});
     if(form.isConnected)$('#modal').close();
     tradeFilter='';tradeLimit=20;notice('已保存，持仓和盈亏已更新');await refreshPositions();
   }catch(e){error.textContent=e.message;btn.disabled=false}

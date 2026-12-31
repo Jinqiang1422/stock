@@ -7,7 +7,7 @@ import {fileURLToPath} from 'node:url';
 const root=fileURLToPath(new URL('../',import.meta.url));
 const files=[
   'src/storage.mjs','src/fundamentals.mjs','src/rules.mjs','src/snapshots.mjs',
-  'cloud/index.mjs','cloud/watch.mjs','src/calendar.mjs','src/ledger.mjs','src/signals.mjs',
+  'cloud/index.mjs','cloud/watch.mjs','src/calendar.mjs','src/ledger.mjs','src/holding-journal.mjs','src/signals.mjs',
   'src/market.mjs','src/flow.mjs','src/history.mjs','src/risk.mjs','src/research.mjs','src/strategy.mjs','src/policy.mjs','src/model.mjs','src/monitor.mjs','src/notify.mjs'
 ];
 const temp=await mkdtemp(join(root,'cloud','.package-'));
