@@ -45,6 +45,7 @@ function render(){
   leaveStudio();
   observer.disconnect();
   leaveSerenity();
+  leaveStrongStart();
   renderedAt=cnClock().slice(0,10)+'-'+old();
   const requested=location.hash.slice(1)||new URLSearchParams(location.search).get('view');
   const desk=deskRoute(requested);
@@ -53,6 +54,7 @@ function render(){
   $('#stale').innerHTML=old()?`<p class="warning">当前为 ${db.date} 历史快照，参考价已过期。${online?'请刷新行情获取新分析。':'请运行启动脚本更新行情。'}</p>`:'';
   $('#market').hidden=!['home','pulse'].includes(view);
   if(desk){view='desk';$('#market').hidden=true;void studioPage(desk);return}
+  if(view==='strong-start'){strongStartPage();return}
   if(view==='stage'){stagePage();return}
   if(view==='sequoia'){sequoiaPage();return}
   if(view==='serenity'){serenityPage();return}

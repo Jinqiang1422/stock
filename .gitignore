@@ -137,3 +137,9 @@
 !/tests/ui/studio.cjs
 !/src/codex.mjs
 !/tests/codex.test.mjs
+!/src/strong-start.mjs
+!/src/strong-scan.mjs
+!/public/strong-start.js
+!/tests/strong-start.test.mjs
+!/tests/strong-scan.test.mjs
+!/tests/ui/strong-start.cjs

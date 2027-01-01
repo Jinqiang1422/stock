@@ -7,6 +7,7 @@ import {aiScreen} from './ai-screen.mjs';
 import {evidence} from './evidence.mjs';
 import {createAistock} from './aistock4a.mjs';
 import {research,financialRevision} from './research.mjs';
+import {createStrongScan} from './strong-scan.mjs';
 import {stale} from './http.mjs';
 
 export async function researchApi({post,preview,market,notify,storage,monitor,flow,getQuotes,loadBars}){
@@ -62,6 +63,15 @@ export async function researchApi({post,preview,market,notify,storage,monitor,fl
     try{return send(await sequoia.request(input))}
     catch(e){return send({problem:e.code?'本机设置保存失败':e.message},400)}
   });
+  const strongScan=createStrongScan({market,preview});
+  post('strong-start',async({snapshot,input,send})=>{
+    if(!['status','scan'].includes(input.op))return send({},400);
+    try{
+      const data=await strongScan.request(input.op);
+      if(snapshot!==market())return send(stale,409);
+      return send({...data,revision:snapshot.revision,decisionId:snapshot.decisionId});
+    }catch{return send({problem:'强势启动记录无法读取，请检查本机归档。'},503)}
+  },{versioned:true});
   post('ai-screen',async({snapshot,input,send})=>{
     try{
       const result=await aiScreen(snapshot,input.fill===true);
@@ -77,5 +87,5 @@ export async function researchApi({post,preview,market,notify,storage,monitor,fl
     if(market()!==snapshot)return send(stale,409);
     return send({...result,revision:snapshot.revision,decisionId:snapshot.decisionId});
   },{versioned:true});
-  return {sequoia,automation,studio,aistock};
+  return {sequoia,automation,studio,aistock,strongScan};
 }

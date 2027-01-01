@@ -56,7 +56,7 @@ if(build){
     if(market().date===day)await deliver();
     return market();
   }});
-  const {sequoia,automation,studio,aistock}=await researchApi({...common,monitor});
+  const {sequoia,automation,studio,aistock,strongScan}=await researchApi({...common,monitor});
   marketApi({post,get,market,check,deliver,loadBars,install,flow,sequoia,aistock,health});
   listen();
   // Only the background job, never a page request, consumes external CLI updates.
@@ -81,6 +81,7 @@ if(build){
     const data=market(),now=clock(),day=now.slice(0,10),time=now.slice(11,16);
     if((day>data.date || !data.unified || data.plan?.version!==3||data.plan.risk?.originalCap==null || data.plan.incomplete || data.strategy.policy?.missing.length) && (initial || (time>=closeReadyAt && tradingDay(day))))await check().catch(err=>console.warn(err.message));
     if(day===market().date && time>=closeReadyAt){
+      void strongScan.daily();
       void aistock({op:'daily'}).catch(()=>console.warn('阶段跟踪未启动'));
       void flow.afterClose(market()).catch(()=>console.warn('盘后资金榜未通过校验'));
       await deliver();

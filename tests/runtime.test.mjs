@@ -185,7 +185,12 @@ test('preview handles concurrent bars, invalid input, private APIs and HTML reva
     assert.match(status.revision,/^[a-f0-9]{64}$/);
     assert.match(html,new RegExp(status.viewId));
     const current={date:status.date,revision:status.revision,decisionId:status.decisionId};
+    assert.equal((await call('strong-start',JSON.stringify({...current,op:'invalid'}))).status,400);
+    const watch=await call('strong-start',JSON.stringify({...current,op:'scan'}));
+    assert.equal(watch.status,200);
+    assert.match((await watch.json()).problem,/只读/);
     for(const key of ['revision','decisionId']){
+      assert.equal((await call('strong-start',JSON.stringify({...current,op:'scan',[key]:'old'}))).status,409);
       assert.equal((await post(JSON.stringify({...current,[key]:'old',ids:['sh600000']}))).status,409);
     }
     const fetchBars=revision=>fetch(origin+'/api/bars/sh600000',{headers:{'X-Revision':revision,'X-Decision':status.decisionId}});

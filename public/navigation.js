@@ -1,7 +1,7 @@
 const {pages,deskRoute,deskOptions,deskLinks,openResearchMenu,selectPage,distribution,homeOverview,breadthPanel}=(()=>{
 const sections=[
   ['home','今日',{home:'概览',pulse:'市场与行业',flow:'主力资金'}],
-  ['picks','选股',{picks:'每日精选',ai:'AI 选股',sequoia:'形态扫描',serenity:'X 观察',stage:'阶段跟踪',test:'策略回测'}],
+  ['picks','选股',{picks:'每日精选','strong-start':'强势启动',ai:'AI 选股',sequoia:'形态扫描',serenity:'X 观察',stage:'阶段跟踪',test:'策略回测'}],
   ['watch','自选',{watch:'自选股',lab:'个股投研',radar:'自动盯盘'}],
   ['holdings','持仓',{holdings:'持仓'}]
 ];

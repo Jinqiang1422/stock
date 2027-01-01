@@ -30,7 +30,7 @@ const base='http://127.0.0.1:'+(process.env.PORT||5188)+'/';
     await p.waitForURL('**/#test');
     await p.goBack();await p.waitForSelector('#sectionNav a[href="#picks"][aria-current]');
     await p.goForward();await p.waitForSelector('#sectionNav a[href="#test"][aria-current]');
-    const groups={home:['home','pulse','flow'],picks:['picks','ai','sequoia','serenity','stage','test'],watch:['watch','lab','radar'],holdings:[]};
+    const groups={home:['home','pulse','flow'],picks:['picks','strong-start','ai','sequoia','serenity','stage','test'],watch:['watch','lab','radar'],holdings:[]};
     for(const width of [320,360,390,800,1080,1440]){
       await p.setViewportSize({width,height:830});
       await link('home').click();await p.waitForSelector('.breadth');
@@ -53,6 +53,7 @@ const base='http://127.0.0.1:'+(process.env.PORT||5188)+'/';
         await p.click('#sectionNav a[href="#'+sub+'"]');
         await p.waitForSelector('#sectionNav a[href="#'+sub+'"][aria-current]');
         assert.equal(await nav.locator('[aria-current]').getAttribute('href'),'#'+key);
+        if(sub==='strong-start')assert.match(await p.innerText('#content'),/离线.*启动看板/);
       }
     }
     assert.match(await p.locator('#portfolio').innerText(),/离线快照不含持仓/);
