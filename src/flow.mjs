@@ -288,5 +288,5 @@ export async function createFlowMonitor({stocks,universeDate=()=>null,universeRe
     const warning=snapshot.samples<expected?'资金采样不足，已记录 '+snapshot.samples+' / '+expected+' 次，未覆盖全天。':'';
     return {snapshot,warning};
   }
-  return {tick,status,live,afterClose,forClose,lastSample:()=>snapshot?.at||null};
+  return {tick,status,live,afterClose,forClose,closingFor:data=>closing?.day===data.date&&closing.revision===data.revision?closing:null,lastSample:()=>snapshot?.at||null};
 }

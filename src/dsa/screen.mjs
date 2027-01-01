@@ -71,10 +71,13 @@ async function rowsFor(pool,date,signal){
   const data=await extras(pool,date,signal);
   return pool.map(s=>{
     const q=data.get(s.id)?.price===s.close?data.get(s.id):null;
-    return {code:s.id.slice(2),name:s.name,price:s.close,change_pct:s.pct,amount:s.amountYuan??(Number.isFinite(s.amount)?s.amount*10000:null),
+    return screenRow(s,q);
+  });
+}
+export function screenRow(s,q=null){
+  return {code:s.id.slice(2),name:s.name,price:s.close,change_pct:s.pct,amount:s.amountYuan??(Number.isFinite(s.amount)?s.amount*10000:null),
       pe_ratio:s.pe??null,pb_ratio:s.pb??null,turnover_rate:s.turn??null,industry:s.sector??'',
       total_mv:positive(s.total_mv)??q?.cap??null,volume_ratio:positive(s.volume_ratio)??q?.ratio??null};
-  });
 }
 async function daily(codes,{snapshot,stocks,signal,loadBars}){
   const bars={};
@@ -87,6 +90,11 @@ async function daily(codes,{snapshot,stocks,signal,loadBars}){
     bars[code]=series.slice(-120).map(b=>b.slice(0,6));
   });
   return bars;
+}
+export async function screenInputs(pool,context,{localOnly=false}={}){
+  const rows=localOnly?pool.map(s=>screenRow(s)):await rowsFor(pool,context.snapshot.date,context.signal);
+  const bars=await daily(rows.map(r=>r.code),context);
+  return {rows,bars};
 }
 function validateChanges(changes){
   if(!changes||typeof changes!=='object'||Array.isArray(changes))throw Error('请核对参数格式');
@@ -128,7 +136,7 @@ export async function run(context){
   }
   if(op==='check'){
     if(!validId(id)||!stocks.has(id))throw Error('请选择当前快照中的 A 股');
-    const rows=await rowsFor([stocks.get(id)],date,signal),bars=await daily([id.slice(2)],context);
+    const {rows,bars}=await screenInputs([stocks.get(id)],context);
     const profiles=Object.fromEntries(Object.entries(state.profiles).map(([key,v])=>[key,v.changes]));
     return {id,date,hasDaily:!!bars[id.slice(2)],...await python('check',{date,rows,bars,profiles})};
   }

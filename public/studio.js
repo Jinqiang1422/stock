@@ -1,6 +1,6 @@
 const {studioPage,leaveStudio}=(()=>{
 let deskSession;
-const studio=(op,params={})=>api('studio',{op,...params},['chat','ocr'].includes(op)?deskSession.signal:undefined);
+const studio=(op,params={})=>api('studio',{op,...params},op==='reviewModel'?deskSession.signal:undefined);
 const deskStock=id=>lookup[id]?`<a class="link" href="#desk-report-${id}">${name(id)}</a>`:esc(id);
 const dTable=(head,rows)=>`<div class="scroll"><table><thead><tr>${head.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(row=>`<tr>${row.map(cell=>`<td>${cell}</td>`).join('')}</tr>`).join('')}</tbody></table></div>${rows.length?'':'<p class="d-note">当前没有符合条件的记录。</p>'}`;
 const dCard=(title,content)=>`<section class="surface d-card"><h2>${title}</h2>${content}</section>`;
@@ -112,7 +112,7 @@ async function deskReport(el,id){
     const button=ai.querySelector('button'),output=ai.querySelector('.d-message');
     button.onclick=async()=>{
       button.disabled=true;output.textContent='Codex 正在复核，最多等待 2 分钟…';
-      try{output.textContent=(await studio('chat',{id,consent:'codex',configId:config.configId,messages:[{role:'user',content:'按基本面、量价、行业、资金、事件、风险六个视角，分别列明有日期的数据、支持和反面证据。结尾给出分歧、待核验项与逻辑失效条件。缺少数据明确写待核验，不能用上榜次数推断机构意图，不能预测收益。'}]})).answer}
+      try{output.textContent=(await studio('reviewModel',{id,consent:'codex',configId:config.configId})).answer}
       catch(e){dError(output,e)}finally{button.disabled=false}
     };
   }else ai.innerHTML=dNote('暂未检测到可用的 Codex 命令行，当前展示规则报告。');
@@ -200,24 +200,6 @@ function deskGrowth(el){
     }catch(e){dError(out,e)}finally{form.querySelector('button').disabled=false}
   };form.requestSubmit();
 }
-async function deskHeat(el){
-  const sets=load('themeGroups',[]);
-  const {groups,phase,trend}=await studio('heat',{groups:sets.map(x=>x.ids)});if(!el.isConnected)return;
-  const mood=trend.at(-1);
-  el.innerHTML=dCard(`情绪周期 · ${esc(phase)}`,dMetrics([['情绪分',mood?.score??'—'],['昨日涨停今均值',dPct(mood?.raw[0])],['炸板率',numberText(mood?.raw[3],'%')],['连板率',numberText(mood?.raw[4],'%')],['成交额变化',dPct(mood?.raw[6])],['热门行业延续',numberText(mood?.raw[7],'%')]])+dNote('辅助划分：低于 30 为冰点，单日降 ≥12 点为退潮，80 以上为高潮，其余回落为分化、随分值上升分修复 / 启动 / 发酵。'+(phase==='高潮'||phase==='退潮'?'优先复核高位回撤风险。':'关注上涨广度与行业持续性。')))+
-    dCard('题材与行业持续性',`<form class="d-form"><input name="title" aria-label="主题名" required maxlength="16" placeholder="自建题材，如 AI 办公"><input name="codes" aria-label="成分代码" required placeholder="六位代码，逗号分隔"><button class="primary">跟踪题材</button></form>`+
-    dNote('东方财富收盘行业及自定义成分 · 相对全市场等权均值的超额百分点逐日求和。自建题材按当前名单回看，非历史成分；不足不补算。')+
-    dTable(['分组','阶段','上涨占比','1日','3日','5日','10日','领涨样本'],groups.sort((a,b)=>Number(b.key.startsWith('@'))-Number(a.key.startsWith('@'))).map(g=>{
-      const index=Number(g.key.slice(1)),custom=g.key.startsWith('@');
-      return [custom?`${esc(sets[index].name)} <button class="link" data-theme-remove="${index}">移除</button>`:esc(g.key),esc(g.stage),numberText(g.breadth,'%'),...g.sums.map(x=>numberText(x)),g.leaders.map(deskStock).join(' · ')];
-    })));
-  const form=el.querySelector('form');form.onsubmit=e=>{
-    e.preventDefault();const ids=[...new Set(form.elements.codes.value.trim().split(/[,，\s]+/).map(q=>/^\d{6}$/.test(q)&&matchStocks(q,1)[0]?.id))];
-    if(ids.some(x=>!x)||ids.length>50||sets.length>=12||!form.elements.title.value.trim())return notice('请检查代码，最多 12 组，每组 50 只');
-    store('themeGroups',[...sets,{name:form.elements.title.value.trim(),ids}]);render();
-  };
-  el.querySelectorAll('[data-theme-remove]').forEach(b=>b.onclick=()=>{sets.splice(+b.dataset.themeRemove,1);store('themeGroups',sets);render()});
-}
 async function deskWorld(el){
   const r=await studio('world');
   el.innerHTML=dCard('海外指数与科技股',dNote('腾讯行情 · 各市场原始报价时间，不是同步交易快照。仅供隔夜关联观察。')+dTable(['标的','代码','最新价','涨跌','报价时间'],r.quotes.map(s=>[esc(s.name||'暂缺'),s.id,numberText(s.price),dPct(s.pct),esc(s.at||'—')])))+
@@ -271,7 +253,7 @@ async function deskHistory(el){
 }
 async function deskRisk(el){
   const {items,summary,asOf,pairs}=await studio('risk');
-  if(!items.length){el.innerHTML=dCard('组合风险',dNote('暂无持仓，未计算风险。')+'<div class="d-links"><a href="#holdings">登记持仓</a><a href="#desk-imports">批量导入</a></div>');return deskEquity(el)}
+  if(!items.length){el.innerHTML=dCard('组合风险',dNote('暂无持仓，未计算风险。')+'<div class="d-links"><a href="#holdings">登记持仓</a></div>');return deskEquity(el)}
   const total=summary.value,comparable=Number.isFinite(total)&&total>0&&items.every(x=>x.date&&Number.isFinite(x.value)&&x.qty>0)&&new Set(items.map(x=>x.date)).size===1;
   const hasStops=items.every(x=>Number.isFinite(x.lower)&&x.lower>0);
   const sectors=new Map();let loss=0;
@@ -329,82 +311,6 @@ async function deskRules(el,id,key){
     void run(input,f.querySelector('.primary'));
   };el.querySelector('#reloadRules').onclick=refreshDeskLog;
 }
-let localQuestions=load('rulesOnly',false)===true;
-async function deskChat(el,id){
-  const {model,modelName,configId}=await studio('config');
-  if(!el.isConnected)return;
-  const key='codex-chat-'+id;
-  let messages=[];
-  try{
-    const stored=JSON.parse(sessionStorage.getItem(key)||'[]');
-    if(Array.isArray(stored))messages=stored.filter(m=>['assistant','user'].includes(m?.role)&&typeof m.content==='string').slice(-16);
-  }catch{}
-  const privacy=model?`<label class="chat-mode"><input type="checkbox" id="rulesOnly" ${localQuestions?'checked':''}> 仅用本机规则查询，不发送给 Codex</label>
-    <p class="d-note" id="sendNotice"></p>`:dNote('未检测到可用的 Codex 命令行，目前仅提供规则查询。');
-  el.innerHTML=`<div class="d-query"></div><div class="chat-layout">
-    <aside class="surface d-card"><h2>${name(id)} ${fullCode(id)}</h2>
-      <div class="chat-price">${numberText(lookup[id].close)} ${dPct(lookup[id].pct)} <small>收盘</small></div>
-      <div class="chat-tools"><a class="link" href="#desk-news-${id}">事件情报 ${ico('arrow',14)}</a></div>
-    </aside>
-    <section class="surface d-card chat-panel">
-      ${privacy}
-      <div class="d-links"><button>为什么入选？</button><button>有哪些风险？</button><button>策略共振如何？</button><button>最近公告？</button></div>
-      <div id="conversation"></div>
-      <form class="d-form"><textarea aria-label="研究问题" required maxlength="1200" rows="3" placeholder="输入关于${name(id)}的问题，请勿填写私人信息"></textarea>
-        <button class="primary">提问</button><button class="link" type="button" id="clearChat">清除本次会话</button></form>
-    </section></div>`;
-  dSymbol(el.firstChild,id,'chat');
-  const out=el.querySelector('#conversation'),form=el.querySelector('.chat-panel form');
-  const button=form.querySelector('.primary'),q=form.querySelector('textarea'),clear=form.querySelector('#clearChat');
-  const rulesOnly=el.querySelector('#rulesOnly'),shortcuts=el.querySelectorAll('.d-links button');
-  function ready(){
-    button.textContent=model&&!localQuestions?'发送给 Codex':'规则查询';
-    if(model)el.querySelector('#sendNotice').textContent=localQuestions?'仅匹配下方四类问题，不调用模型。':
-      `点击快捷问题或发送会将公开快照和最近 8 条同配置对话发给 ${modelName}，使用 Codex 额度。勿填交易明细或密钥。`;
-  }
-  if(rulesOnly)rulesOnly.onchange=()=>{localQuestions=rulesOnly.checked;store('rulesOnly',localQuestions);ready()};
-  function paint(rows=messages){
-    out.innerHTML=rows.map(m=>`<article class="${m.role==='user'?'d-on':''}"><small>${m.role==='user'?'提问':esc(m.source||'回答')} · ${esc(m.day)}</small><p class="d-message">${esc(m.content)}</p></article>`).join('');
-    if(out.lastElementChild)out.scrollTop=out.lastElementChild.offsetTop-out.firstElementChild.offsetTop;
-    clear.hidden=!rows.length;
-  }
-  function save(rows){
-    messages=rows.slice(-16);paint();
-    try{if(messages.length)sessionStorage.setItem(key,JSON.stringify(messages));else sessionStorage.removeItem(key)}
-    catch{notice('浏览器无法保存会话，请勿关闭本页')}
-  }
-  ready();paint();clear.onclick=()=>save([]);
-  shortcuts.forEach(b=>b.onclick=()=>{q.value=b.textContent;form.requestSubmit()});
-  form.onsubmit=async e=>{
-    e.preventDefault();const prompt=q.value.trim();if(button.disabled||!prompt)return;
-    const useAI=model&&!localQuestions;
-    const meta={day:db.date,version:db.decisionId,source:useAI?'Codex · '+modelName:'本机规则',configId:useAI?configId:null};
-    const pending=[...messages,{...meta,role:'user',content:prompt}];
-    const controls=[button,q,clear,...shortcuts];if(rulesOnly)controls.push(rulesOnly);
-    controls.forEach(c=>c.disabled=true);paint(pending);q.value='';button.textContent='分析中…';
-    try{
-      let answer;
-      if(useAI){
-        const recent=pending.filter(m=>m.day===db.date&&m.version===db.decisionId&&m.source===meta.source&&m.configId===configId)
-          .slice(-8).map(m=>({role:m.role,content:m.content.slice(0,1800)}));
-        answer=(await studio('chat',{id,consent:'codex',configId,messages:recent})).answer;
-      }else answer=ruleAnswer(prompt,id,await studio('report',{id}));
-      if(el.isConnected)save([...pending,{...meta,role:'assistant',content:answer}]);
-    }catch(error){
-      if(!el.isConnected)return;
-      paint();q.value=prompt;
-      const warning=document.createElement('p');warning.className='warning';warning.textContent=error.message;out.append(warning);
-    }finally{controls.forEach(c=>c.disabled=false);ready()}
-  };
-}
-function ruleAnswer(prompt,id,r){
-  const a=db.analysis[id];
-  if(/公告|消息/.test(prompt))return r.events?.map(x=>`${x.date} ${x.title}`).join('\n')||(r.events?'暂无可核验公告':'公告数据待核验');
-  if(/风险|反证/.test(prompt))return `风险核对：${db.strategy.reasons?.join('，')||'市场风险待核实'}。近期风险标题 ${r.events?.filter(e=>e.kind==='风险线索').length??'待核验'}，止损样本 ${a?.stops??'—'} / ${a?.trades.length??'—'}。`;
-  if(/入选|评分/.test(prompt))return r.selected&&a?`正式评分 ${fix(a.score)}，行业超额 ${fix(a.strength)} 点，近 5 日 ${pct(a.gain)}，模拟均值 ${pct(a.net)}。详见入选复盘。`:'不在正式精选中，核对入选复盘与数据覆盖。';
-  if(/策略|共振/.test(prompt))return '规则命中：'+(r.rows.filter(x=>x.hit).map(x=>x.name).join('、')||'暂无');
-  return '规则模式仅支持上方四类问题。';
-}
 async function deskEquity(el){
   const root=document.createElement('div');el.append(root);
   const request=input=>studio('automation',{action:'equity',...input});
@@ -440,14 +346,12 @@ async function refreshDeskLog(){
   }catch{/* A background failure must not erase an in-progress form. */}
 }
 if(online)setInterval(refreshDeskLog,30000);
-const deskImport=createImporter({studio,dCard,dTable,dNote,dError,positionsApi,db,code,esc,name,store,notice,watchlist:()=>saved});
 const deskPages={
-  heat:deskHeat,news:deskNews,
+  news:deskNews,
   world:deskWorld,brief:deskRules,
   review:deskReview,report:deskReport,
   growth:deskGrowth,history:deskHistory,
-  alerts:deskRules,chat:deskChat,
-  imports:deskImport,risk:deskRisk
+  alerts:deskRules,risk:deskRisk
 };
 return {studioPage,leaveStudio:()=>deskSession?.abort()};
 })();

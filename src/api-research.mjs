@@ -16,9 +16,8 @@ export async function researchApi({post,preview,market,notify,storage,monitor,fl
     push:notify,preview}).catch(()=>null);
   const studio=createStudio({market,monitor,loadBars,automation,flow,preview,codex});
   const aistock=createAistock({market,positions:()=>monitor?.positions(),preview});
-  post('studio',async({input,size,send,res})=>{
-    if(!['config','review','report','news','chat','ocr','heat','growth','world','risk','history','automation'].includes(input.op))return send({},400);
-    if(input.op!=='ocr'&&size>48000)return send({},413);
+  post('studio',async({input,send,res})=>{
+    if(!['config','review','report','news','reviewModel','growth','world','risk','history','automation'].includes(input.op))return send({},400);
     try{
       const abort=new AbortController();
       res.once('close',()=>{if(!res.writableEnded)abort.abort()});
@@ -26,12 +25,12 @@ export async function researchApi({post,preview,market,notify,storage,monitor,fl
       return result===null?send(stale,409):send(result);
     }catch(e){
       const problem=e instanceof CodexError?e.message:
-        ['ocr','chat'].includes(input.op)?'Codex 请求失败，请稍后重试。':
+        input.op==='reviewModel'?'Codex 请求失败，请稍后重试。':
         input.op==='automation'?'请核对规则或本机加密存储。':input.op==='risk'?'持仓数据暂不可用。':
         e instanceof RangeError?'请检查筛选上下限。':'数据暂未通过核验，请稍后重试。';
       return send({problem},503);
     }
-  },{versioned:true,limit:4200000});
+  },{versioned:true,limit:48000});
   post('serenity',async({snapshot,stocks,send})=>{
     try{
       const news=await readSerenity(stocks);
@@ -96,5 +95,5 @@ export async function researchApi({post,preview,market,notify,storage,monitor,fl
     if(market()!==snapshot)return send(stale,409);
     return send({...result,revision:snapshot.revision,decisionId:snapshot.decisionId});
   },{versioned:true});
-  return {sequoia,automation,studio,aistock,strongScan};
+  return {sequoia,automation,studio,aistock,strongScan,technical};
 }

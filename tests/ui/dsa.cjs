@@ -7,12 +7,28 @@ const base='http://127.0.0.1:'+(process.env.PORT||5188)+'/';
  const p=await browser.newPage({viewport:{width:390,height:850}}),errors=[];
  p.setDefaultTimeout(23000);p.on('pageerror',e=>errors.push(e.message));
  const posts=[];p.on('request',r=>{if(r.url().endsWith('/api/dsa'))posts.push(r.postDataJSON().op)});
- await p.goto(base);await p.locator('.breadth').waitFor();assert.deepEqual(posts,[]);
- const pages={health:'#doctor',screen:'[data-choice]',accounts:'form[data-op=create]',rotation:'#symbolCheck',chips:'[data-op=cost]',decisions:'#evaluate',feeds:'#indicator',alarms:'[data-tip]',deep:'#pool',channels:'.d-card'};
+ await p.goto(base);await p.locator('#decisionBoard').waitFor();assert.deepEqual(posts,[]);
+ for(const [key,target,selector] of [['accounts','holdings','#portfolio'],['chips','watch','#decisionBoard'],['alarms','watch','#decisionBoard']]){
+   assert.equal(await p.evaluate(key=>Object.hasOwn(db.researchModules,key),key),false);
+   for(const suffix of ['','-sz300628']){
+     await p.goto(base+'#desk-'+key+suffix);
+     await p.waitForURL('**/#'+target);await p.locator(selector).waitFor();
+     assert.equal(await p.locator('#deskBody').count(),0);
+   }
+ }
+ assert.deepEqual(posts,[]);
+ const retired=await p.evaluate(async()=>{
+   const res=await fetch('/api/dsa',{method:'POST',headers:{'X-Local':'1','Content-Type':'application/json'},
+     body:JSON.stringify({date:db.date,revision:db.revision,decisionId:db.decisionId,group:'alarms',op:'status'})});
+   return res.status;
+ });
+ assert.equal(retired,400);
+ const pages={health:'#doctor',screen:'[data-choice]',rotation:'#symbolCheck',decisions:'#evaluate',feeds:'#indicator',channels:'.d-card'};
  for(const [key,sel] of Object.entries(pages)){
    await p.goto(base+'#desk-'+key+'-sh600000');await p.waitForSelector('#deskBody.dsa');
    const body=p.locator('#deskBody');
    try{await body.locator(sel).first().waitFor({state:'attached'})}catch(e){console.log(key,(await body.innerText()).slice(0,85));throw e}
+   assert.equal(await p.locator('a[href^="#desk-accounts"],a[href^="#desk-chips"],a[href^="#desk-alarms"]').count(),0);
    if(key==='health'){await p.click('#doctor');await p.locator('#providers table').first().waitFor()}
    if(key==='rotation'){await p.click('#symbolCheck button');await p.locator('#symbolInfo').filter({hasText:'XSHG'}).waitFor()}
    if(key==='screen'){assert.equal(await p.locator('[data-choice] option').count(),12);await p.selectOption('[data-choice]','volume_breakout');await p.click('[data-do=history]');await p.getByText('历史查询').first().waitFor()}

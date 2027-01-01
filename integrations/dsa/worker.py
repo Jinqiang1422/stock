@@ -21,7 +21,7 @@ sys.addaudithook(guard)
 def reply(line):
     request = json.loads(line)
     group = request['group']
-    if group not in {'screen','accounts','chips','decisions','rotation','feeds','alarms','health','deep','channels'}:
+    if group not in {'screen','accounts','chips','decisions','rotation','feeds','health','deep','channels'}:
         raise ValueError('无此研究模块')
     with contextlib.redirect_stdout(sys.stderr):
         value = importlib.import_module(group).run(request['op'], request['payload'])

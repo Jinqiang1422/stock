@@ -8,12 +8,13 @@ const base='http://127.0.0.1:'+(process.env.PORT||5188);
     page.on('pageerror',e=>errors.push(e.message));
     page.setDefaultTimeout(15000);
     for(const path of ['research','unlocks'])await page.route('**/api/'+path,r=>r.fulfill({status:503,json:{problem:'测试替代外部请求'}}));
-    const visit=async(group,key)=>{
-      await page.click('#mainNav a[href="#picks"]');
-      await page.click('#sectionNav a[href="#'+key+'"]');
+    const openAiScreen=async()=>{
+      await page.click('#mainNav a[href="#home"]');
+      await page.click('#researchMenu');
+      await page.click('.desk-directory a[href="#ai"]');
     };
     await page.goto(base+'/#lab');
-    await visit('select','ai');
+    await openAiScreen();
     await page.waitForURL('**/#ai');
     await page.locator('.ai-list').waitFor();
     const stable=page.locator('[data-ai-mode="stable"]'),baseMode=page.locator('[data-ai-mode="base"]');
@@ -61,7 +62,7 @@ const base='http://127.0.0.1:'+(process.env.PORT||5188);
       assert.equal(await page.inputValue('#techSearch'),id.slice(2));
     }
     await page.route('**/api/ai-screen',r=>r.fulfill({status:503,json:{problem:'需要补齐历史'}}),{times:1});
-    await visit('select','ai');await page.locator('#aiFill').waitFor();
+    await openAiScreen();await page.locator('#aiFill').waitFor();
     await page.click('#aiRetry');await page.locator('.ai-list').waitFor();
     const date=await page.evaluate(()=>db.date);
     await page.clock.install({time:new Date(Date.parse(date)+8*86400000)});

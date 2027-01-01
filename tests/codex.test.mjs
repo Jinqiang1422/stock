@@ -55,7 +55,8 @@ test('拒绝未完成的消息、工具事件、并发调用与旧页面无授�
   const cli=createCodex({resolve,run:async()=>events('OK')});
   const first=cli.ask({...input,configId:(await cli.config()).configId},{});await assert.rejects(cli.ask(input,{}),/另一个请求/);await first;
   const snapshot={stocks:[]},app=createStudio({market:()=>snapshot,preview:true,codex:cli});
-  await assert.rejects(app.request({op:'chat'}),/确认/);await assert.rejects(app.request({op:'ocr'}),/确认/);
+  for(const op of ['chat','ocr'])await assert.rejects(app.request({op}),/下线/);
+  await assert.rejects(app.request({op:'reviewModel'}),/确认/);
   assert.equal((await app.request({op:'config'})).modelName,'demo-model');
 });
 

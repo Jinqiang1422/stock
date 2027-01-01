@@ -105,12 +105,13 @@ function render(){
 }
 const validPlan=()=>!old()&&!db.incomplete&&!db.strategy.problem;
 function today(){
- const summary=db.picks.map(id=>`<button class="stocklink" data-action="stock" data-id="${id}">${name(id)}</button>`).join('');
- $('#content').innerHTML=top('今日',targetText+' · 交易计划')+homeOverview()+
+ $('#content').innerHTML=top('自动选股',targetText)+
+   `<section id="decisionBoard" class="surface sb-board">正在汇总选股结论…</section>`+(online?'':planOverview())+
    `<button type="button" class="link" data-action="sources" id="dataHealth"></button>
-   <section class="surface todayLinks"><div>${validPlan()?summary:''}<a href="#picks" class="link">${summary&&validPlan()?'查看交易计划':'进入选股'} →</a></div><a href="#desk-heat" class="link">热点与情绪 →</a><a href="#holdings" class="link">持仓与盈亏 →</a></section>
-   ${pulseBrief()}<section class="surface checkpoints" id="checkpoints"></section>
-   <details class="surface homeMore"><summary>政策与开仓时机</summary><div>${strategyBanner()}${policyPanel(db.strategy)}</div></details>`;
+   ${pulseBrief()}<details class="surface homeMore" id="marketDetails"><summary>市场与开仓条件 · 监控时间</summary><div>
+   <section class="breadth">${breadthPanel()}</section>
+   <section class="checkpoints" id="checkpoints"></section>${strategyBanner()}${policyPanel(db.strategy)}</div></details>`;
+ void refreshDecisions();
  showCheckpoints();
  showHealth();
  void refreshSchedule();
@@ -128,7 +129,8 @@ function archiveText(a,detail=false){
  return info.join(' · ');
 }
 function showHealth(state){
- const notes=[db.date+' 收盘'+(db.incomplete||db.strategy.problem?'待核验':'')];
+ const notes=[];
+ if(db.incomplete||db.strategy.problem)notes.push('收盘数据待核验');
  if(state?.decisionId&&state.decisionId!==db.decisionId)notes.push('决策已更新，请刷新');
  if(db.strategy.unknown||db.strategy.policy?.missing?.length)notes.push('公告或政策待核验');
  if(!online)notes.push('离线快照');
@@ -136,10 +138,12 @@ function showHealth(state){
  const archiveWarning=archiveText(state?.archive);
  if(archiveWarning)notes.push('研究信号'+archiveWarning);
  if(iso>db.calendarThrough)notes.push('交易日历待更新');
- if(state?.flowCoverage)notes.push(flowCoverageText(state.flowCoverage));
+ if(state?.flowCoverage&&(state.flowCoverage.samples==null||state.flowCoverage.samples<state.flowCoverage.expected))notes.push(flowCoverageText(state.flowCoverage));
  if(!db.backtestEnd)notes.push('暂无可用回测');
  else if(db.backtestEnd<db.date)notes.push('回测截至 '+db.backtestEnd);
- $('#dataHealth').textContent='数据检查 · '+notes.join(' · ')+'  →';
+ const button=$('#dataHealth');
+ button.hidden=!notes.length;
+ button.textContent=notes.length?'数据检查 · '+notes.join(' · ')+'  →':'';
 }
 async function refreshSchedule(){
  const el=$('#checkpoints');
@@ -152,7 +156,7 @@ async function refreshSchedule(){
 setInterval(()=>{if(!document.hidden)void refreshSchedule()},15000);
 function dailyPicks(){
  const label=old()?'历史精选':iso===cnClock().slice(0,10)?'今日精选':iso===new Date(Date.now()+115200000).toISOString().slice(0,10)?'明日精选':'下个交易日精选';
- $('#content').innerHTML=top(label,(iso>db.calendarThrough?'预计 ':'')+targetText)+`<div class="pick-summary">${homeOverview(true)}<div class="picks" ${selected&&validPlan()?'':'hidden'}>${(validPlan()?db.picks:[]).map((id,i)=>{
+ $('#content').innerHTML=top(label,(iso>db.calendarThrough?'预计 ':'')+targetText)+`<div class="pick-summary">${planOverview()}<div class="picks" ${selected&&validPlan()?'':'hidden'}>${(validPlan()?db.picks:[]).map((id,i)=>{
  const s=lookup[id],a=db.analysis[id];
  return `<article class="surface pick ${selected===id?'selected':''}" data-id="${id}"><button class="card-hit" data-action="select" data-id="${id}" aria-label="查看${name(id)}分析" aria-pressed="${selected===id}"></button><div class="line titleline"><span class="badge b${i}">0${i+1}</span><h2>${name(id)}</h2>${fullCode(id)}${star(id)}</div>
  <div class="entry"><div><div class="muted">参考买入价</div><strong><small>¥</small>${validPlan()?fix(a.buy):'—'}</strong></div><div class="mini" title="近 30 个交易日收盘价">${spark(db.history[id].slice(-30).map(b=>b[2]),'st'+i,true)}</div></div>
@@ -171,7 +175,7 @@ function dailyPicks(){
 }
 document.addEventListener('click',e=>{if(e.target.closest('#modal a[href^="#desk-"]'))$('#modal').close()});
 function researchLinks(id){
-  return `<div class="d-links"><a class="link" href="#desk-screen-${id}">单股条件</a> · <a class="link" href="#desk-chips-${id}">筹码与资金</a> · <a class="link" href="#desk-decisions-${id}">决策跟踪</a></div>`;
+  return `<div class="d-links"><a class="link" href="#desk-screen-${id}">单股条件</a> · <a class="link" href="#desk-decisions-${id}">决策跟踪</a></div>`;
 }
 function chartBox(id){return `<div class="surface chartbox"><div class="line chartHead"><h2>${name(id)}</h2>${fullCode(id)}<div class="ranges">${[20,60,120].map(n=>`<button data-id="${n}" data-action="period" class="${period===n?'active':''}">${n}日</button>`).join('')}</div><button class="iconbtn expand" data-action="expand" aria-label="放大行情图" title="放大行情图">${ico('expand',17)}</button></div><div class="legend"></div><div class="plot" data-stock="${id}"></div></div>`}
 function detail(){
@@ -187,7 +191,8 @@ function detail(){
  drawAll();
 }
 function watch(){
- $('#content').innerHTML=top('我的自选','')+`<div class="surface list"><div class="listhead"><h2>自选股票 <span class="muted">${saved.size}</span></h2><button class="link" data-action="add">${ico('plus',17)} 添加股票</button></div>${saved.size?`<div class="scroll"><table><thead><tr>${['股票',liveSummary().liveLabel||'收盘价','涨跌幅','最高','最低','成交额','自选'].map(v=>`<th>${v}</th>`).join('')}</tr></thead><tbody>${[...saved].map(id=>{return `<tr data-watch="${id}"><td><button class="stocklink" data-action="stock" data-id="${id}">${name(id)} ${fullCode(id)}</button>${technicalHint(id)} <a class="link" href="#desk-screen-${id}">核验</a></td>${watchQuote(id)}<td>${star(id)}</td></tr>`}).join('')}</tbody></table></div>`:`<div class="empty">${ico('star',38)}<h2>还没有自选股票</h2><p>搜索股票，或点击精选卡片上的星标加入自选。</p><button class="primary" data-action="add">搜索股票</button></div>`}</div>`;
+ $('#content').innerHTML=top('自选观察','')+`<section id="decisionBoard" class="surface sb-board">正在核对自选与系统观察…</section><div class="surface list"><div class="listhead"><h2>自选股票 <span class="muted">${saved.size}</span></h2><button class="link" data-action="add">${ico('plus',17)} 添加股票</button></div>${saved.size?`<div class="scroll"><table><thead><tr>${['股票',liveSummary().liveLabel||'收盘价','涨跌幅','最高','最低','成交额','自选'].map(v=>`<th>${v}</th>`).join('')}</tr></thead><tbody>${[...saved].map(id=>{return `<tr data-watch="${id}"><td><button class="stocklink" data-action="stock" data-id="${id}">${name(id)} ${fullCode(id)}</button>${technicalHint(id)} <a class="link" href="#desk-screen-${id}">核验</a></td>${watchQuote(id)}<td>${star(id)}</td></tr>`}).join('')}</tbody></table></div>`:`<div class="empty">${ico('star',38)}<h2>还没有自选股票</h2><p>搜索股票，或点击精选卡片上的星标加入自选。</p><button class="primary" data-action="add">搜索股票</button></div>`}</div>`;
+ void refreshDecisions();
  if(saved.size)void attachEvidence($('#content'));
 }
 const policyKinds={statement:'稳市表态',easing:'支持措施',purchase:'已确认增持',tightening:'融资收紧'};
@@ -507,7 +512,12 @@ document.addEventListener('click',e=>{
  switch(btn.dataset.action){
  case 'select':selected=id;selectPage();all('.pick').forEach(p=>{p.classList.toggle('selected',p.dataset.id===id);p.querySelector('.card-hit').setAttribute('aria-pressed',p.dataset.id===id)});detail();if(innerWidth<761)$('#analysis').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth',block:'start'});break;
  case 'star':{
-  if(saved.has(id))saved.delete(id);else saved.add(id);store('watch',[...saved]);
+  if(saved.has(id)){
+    saved.delete(id);
+    const seen=load('watch-observed',{});
+    if(seen?.[id]){delete seen[id];store('watch-observed',seen)}
+  }else saved.add(id);
+  store('watch',[...saved]);
   all(`.star[data-id="${id}"]`).forEach(el=>el.outerHTML=star(id));if(view==='watch'&&!db.files?.stocks)watch();notice(name(id)+(saved.has(id)?' 已加入自选':' 已移出自选'));break}
  case 'period':period=+id;all('.ranges button').forEach(b=>b.classList.toggle('active',b.dataset.id===id));drawAll();break;
  case 'expand':if($('#modal').open){$('#modal').close()}else dialog('行情走势',chartBox(selected),true);break;

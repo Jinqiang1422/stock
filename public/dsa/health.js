@@ -1,5 +1,5 @@
 (async function({el,db,call,dCard,dTable,dMetrics,dNote,esc}){
-  const s=await call('status'),names={health:'数据检查',channels:'通知与命令',screen:'多策略选股',chips:'筹码与资金',feeds:'财经资讯',decisions:'决策跟踪',rotation:'ETF 轮动',alarms:'批量预警',deep:'深度与历史',accounts:'资金账户'};
+  const s=await call('status'),names={health:'数据检查',channels:'通知与命令',screen:'多策略选股',feeds:'财经资讯',decisions:'决策跟踪',rotation:'ETF 轮动'};
   const {model:m,usage:u,archive:a}=s,stamp=v=>esc(v||'未记录');
   const fields=[['收盘行情',s.closeSource,s.date,s.current===null?'日历待核':s.current?`${s.universe} 只`:'数据过期'],['本机资金采样','盘中实际观察',s.last,'详见主力资金覆盖'],['研究归档','本机信号',a.last,({ok:'正常',pending:'待归档',gap:'缺档 '+(a.count??'待核')+' 日',unverified:'未核验',failed:'失败',preview:'预览隔离'})[a.state]||'检查中'],['策略回测','本机模拟',db.backtestEnd,!db.backtestEnd?'未知':db.backtestEnd<db.date?'数据过期':'正常']];
   el.innerHTML=dCard('本机数据检查',dNote(`北京时间 ${esc(s.now)} · 查询不会启动行情采集。`)+dTable(['类型','来源','数据截止','状态'],fields.map(row=>row.map(stamp)))+dNote('缺失归档日：'+esc(a.missing?.join('、')||'未报告')+'。')+'<button class="link" data-action="sources">查看采样与收盘核验</button>')+

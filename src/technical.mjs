@@ -123,5 +123,14 @@ export function createTechnical({date,revision,updated,stocks},{stage,sx,strong,
     const rows=candidates.map(row=>({...row,funds:observation.funds(row.id)}));
     return {...meta,...observation.meta,rows};
   }
-  return {ready,scanPartial:meta.scanPartial,evidence,list};
+  function selection(flow){
+    const data=list(flow),seen=new Set(data.rows.map(r=>r.id));
+    for(const id of members?.keys()??[]){
+      if(!known(id)||seen.has(id))continue;
+      const r=read(id);
+      if(r.stage?.phase)data.rows.push({...r,...describe(r)});
+    }
+    return data;
+  }
+  return {ready,scanPartial:meta.scanPartial,evidence,list,selection};
 }

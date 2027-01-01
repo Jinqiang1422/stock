@@ -1,6 +1,7 @@
-import {groups as researchGroups} from './dsa/api.mjs';
+import {groups as researchServices} from './dsa/api.mjs';
 import {readFile} from 'node:fs/promises';
 import {revision,pageCache} from './snapshots.mjs';
+import {phase} from './lens.mjs';
 import {pulseArchive,pulseSnapshot} from './pulse-store.mjs';
 import {digest,readJson,saveJson} from './storage.mjs';
 import {identify,commitView} from './publication.mjs';
@@ -19,7 +20,7 @@ function publicData(d){
 }
 // Keep industry membership for evidence, without the full factor table for each stock.
 export function marketOverview({groups,stockWeights,sectors,...rest}){
-  return {...rest,sectors:sectors.map(({leaders,topics,...sector})=>({
+  return {...rest,phase:phase(rest.trend),sectors:sectors.map(({leaders,topics,...sector})=>({
     ...sector,leaders:leaders.map(({id,relative})=>({id,relative}))
   }))};
 }
@@ -29,8 +30,9 @@ export async function localTest(date){
   return test?.end<=date&&[2,3,4].includes(test.version)?test:null;
 }
 
-const scripts=['pulse','flow','sequoia','serenity','ai-screen','strong-start','aistock4a','technical','navigation','app','positions','research','imports','studio','live'];
+const scripts=['pulse','flow','sequoia','serenity','ai-screen','strong-start','aistock4a','technical','navigation','decisions','app','positions','research','studio','live'];
 const assets=['index.html','style.css',...scripts.map(s=>s+'.js')].map(f=>'public/'+f);
+const researchGroups=researchServices.filter(group=>!['accounts','chips'].includes(group));
 const modules=researchGroups.map(g=>'public/dsa/'+g+'.js');
 const sources=[...assets,...modules].map(pathTo);
 const json=value=>JSON.stringify(value).replaceAll('<','\\u003c');
@@ -89,7 +91,7 @@ async function render(snapshot,asset){
   parts.JS=`(()=>{ 'use strict';\n${parts.JS}\nroute();\n})();`;
   if(asset){
     const page=JSON.parse(parts.DATA),{stocks,pulse,strategy,picks}=page;
-    const visible=new Set([...picks,...(strategy.originalPicks??[]),...(strategy.robustPicks??[])]);
+    const visible=new Set([...picks,...pulse.sectors.flatMap(g=>(g.risers??[]).map(r=>r.id)),...(strategy.originalPicks??[]),...(strategy.robustPicks??[])]);
     page.researchModules=Object.fromEntries(await Promise.all(modules.map(async(file,i)=>{
       const body=await raw(file).catch(()=>null);
       return [researchGroups[i],body?asset('export default '+body,'js'):null];

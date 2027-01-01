@@ -6,11 +6,24 @@ const {join}=require('node:path');
  const {analyzePortfolio}=await import('../../src/portfolio.mjs');
  const b=await chromium.launch({channel:'msedge',headless:true});
  try{
+  await holdingFocus(b);
   const p=await b.newPage({viewport:{width:1280,height:900}});
   p.setDefaultTimeout(5000);
   const errors=[];
   p.on('pageerror',e=>errors.push(e.message));
   const id='sh600000',stock={id,name:'浦发银行',close:13},day='2026-12-16';
+  if(process.argv.includes('--synthetic')){
+    const {pageFor}=await import('../../src/dashboard.mjs');
+    const {schedule}=await import('../../src/checkpoints.mjs');
+    const data={date:day,targetDate:'2026-12-17',stocks:[[id,stock.name,13]],indices:[],schedule,picks:[],strategy:{cap:0}};
+    const {html}=await pageFor({payload:{DATA:JSON.stringify(data),TEST:'null'}});
+    await p.route('**/*',route=>{
+      const path=new URL(route.request().url()).pathname;
+      if(path==='/'||path==='/index.html')return route.fulfill({body:html,contentType:'text/html'});
+      if(path==='/api/evidence')return route.fulfill({json:{rows:{[id]:{patterns:[]}}}});
+      return route.fulfill({json:{phase:'closed',now:day+'T18:00:00'}});
+    });
+  }
   let saved=null;
   let monitor=await createMonitor({
     storage:{load:async()=>saved,save:async v=>{saved=v}},
@@ -20,7 +33,7 @@ const {join}=require('node:path');
   await p.route('**/api/positions',async route=>{
     const data=await monitor.request(route.request().postDataJSON());
     if(data.rows)data.review=analyzePortfolio(data,{day,previousDate:'2026-12-15',previous:new Map([['600000',12]]),sectorDate:day,sectors:new Map([['600000','银行']])});
-    data.checkpoints={day,active:true,live:true,rows:Array.from({length:7},(_,i)=>i===0?
+    data.checkpoints={day,active:true,live:true,rows:Array.from({length:10},(_,i)=>i===1?
       {state:'done',summary:'持仓核对 1 只',at:'09:30:03',lines:['示例 · 未触及阈值']}:
       {state:i<1?'missed':'pending'})};
     await route.fulfill({json:data});
@@ -37,13 +50,15 @@ const {join}=require('node:path');
   await p.reload();await p.locator('#firstPosition').waitFor();
   assert.ok(await p.locator('#nodeList').isHidden());
   await p.locator('#nodeToggle').click();
-  assert.equal(await p.locator('#nodeList article').count(),7);
+  assert.equal(await p.locator('#nodeList article').count(),10);
+  assert.deepEqual(await p.locator('#nodeList article time').allTextContents(),
+    ['09:25','09:30','09:45','10:00','11:25','13:10','14:30','14:50','14:55','15:10']);
   assert.equal(await p.locator('#nodeList .next time').innerText(),'09:45');
   await p.locator('#nodeList summary').click();
   assert.match(await p.locator('#nodeList details p').innerText(),/未触及阈值/);
   await p.locator('#nodeToggle').click();assert.ok(await p.locator('#nodeList').isHidden());
   await p.locator('#nodeToggle').click();assert.ok(await p.locator('#nodeList').isVisible());
-  await p.locator('nav a[href="#home"]').click();await p.locator('.decision').waitFor();
+  await p.locator('nav a[href="#home"]').click();await p.locator('#decisionBoard').waitFor();
   await p.locator('nav a[href="#holdings"]').click();await p.locator('#firstPosition').waitFor();
   const click=s=>p.locator(s).first().click();
   async function submit(price,qty,date,fee,success=true){
@@ -167,6 +182,8 @@ const {join}=require('node:path');
   await click('#ledgerDetails summary');assert.deepEqual(await reasons.allTextContents(),['补录建仓']);
   await click('[data-correct]');await p.fill('#posReason','');await click('#posForm .primary');
   await reasons.waitFor({state:'detached'});
+  await click('.holdingFocus summary');await click('.holdingFocus [data-correct]');
+  assert.equal(await p.inputValue('#posReason'),'');await p.keyboard.press('Escape');
   monitor=await createMonitor({storage:{load:async()=>[{id,cost:13,name:stock.name,bought:day}],save:async()=>{}},
     stocks:()=>[stock],marketDate:()=>day,now:()=>day+'T10:00:04',bound:async()=>false,
     getQuotes:async()=>new Map([[id,{time:day+'T10:00:02',price:13,source:'新浪'}]])});
@@ -218,3 +235,73 @@ const {join}=require('node:path');
   console.log('PASS: legacy entry, buy, add, sell, oversell guard, filters, corrections, close, undo, seven widths. All positions in memory.');
  }finally{await b.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});
+
+async function holdingFocus(browser){
+ const {pageFor}=await import('../../src/dashboard.mjs');
+ const day='2026-12-16',id='sh600000',other='sz000001',at=day+'T10:15:00';
+ const data={date:day,targetDate:'2026-12-17',stocks:[],indices:[],schedule:[],picks:[]};
+ const {html}=await pageFor({payload:{DATA:JSON.stringify(data),TEST:'null'}});
+ const rows=[id,other].map((id,i)=>({id,name:i?'测试乙':'测试甲',bought:day,cost:10,qty:100,available:0,upper:11,lower:9.5,
+   observation:{key:id,held:2,plan:{days:4,reason:'计划依据',invalid:'条件失效'},today:i?null:{decision:'hold',reason:'今日依据'}}}));
+ const trade={id,name:'测试甲',roundKey:id,side:'buy',date:day,qty:100,price:10,fee:1,balance:100};
+ const trades=[{...trade,side:'sell',reason:'减仓 <风险> & 观察',pnl:3},{...trade,id:other,roundKey:other,name:'测试乙'},
+   {...trade,balance:200,reason:'分批追加'},{...trade,date:'2026-12-15',reason:'最初依据'},{...trade,roundKey:'past',reason:'上轮依据'},{...trade,roundKey:null,reason:'未知轮次'}];
+ const event={kind:'利好',verified:true,title:'签订合同',scope:'公司直接影响',url:'https://example.org/notice',publishedAt:day+'T09:00:00',support:'合同原文'};
+ const report={day,cutoff:day+'T09:20:00',summary:[],missing:['部分资料缺失'],rows:[
+   {id,roundKey:id,conclusion:'利好、待核实',events:[event,{...event,verified:false,url:null,kind:'待核实',title:'未经核实'}]},
+   {id:other,pending:'持仓或计划已变动',events:[event]}]};
+ const portfolio={rows,trades,asOf:at,summary:{},bound:true,morning:{state:'changed',report}};
+ const page=await browser.newPage();page.setDefaultTimeout(4000);
+ try{
+  const errors=[];page.on('pageerror',e=>errors.push(e.message));
+  await page.clock.install();
+  await page.route('**/*',route=>{
+   const path=new URL(route.request().url()).pathname;
+   if(path==='/')return route.fulfill({body:html,contentType:'text/html'});
+   if(path==='/api/positions'){
+    assert.equal(route.request().postDataJSON().op,'status');
+    return route.fulfill({json:portfolio});
+   }
+   return route.fulfill({json:{phase:'closed',now:at}});
+  });
+  await page.goto('http://localhost/#holdings');
+  const a=page.locator(`.holdingFocus[data-stock="${id}"]`),b=page.locator(`.holdingFocus[data-stock="${other}"]`);
+  assert.match(await a.locator('.holdingLast').innerText(),/卖出 100 股.*10 元.*当时理由.*减仓 <风险> & 观察/);
+  assert.match(await b.locator('.holdingLast').innerText(),/未记录/);
+  assert.doesNotMatch(await b.locator('.holdingLast').innerText(),/计划依据/);
+  for(const group of [a,b])await group.locator('details > summary').first().click();
+  assert.deepEqual(await a.locator('.holdingTrades article b').allTextContents(),['卖出 100 股','加仓 100 股','建仓 100 股']);
+  assert.doesNotMatch(await a.innerText(),/上轮依据|未知轮次/);
+  assert.match(await b.innerText(),/持仓或计划已变动/);
+  assert.doesNotMatch(await b.innerText(),/签订合同/);
+  assert.match(await a.innerText(),/数据未取得/);
+  assert.equal(await page.locator('.morningEvent').count(),2);
+  await a.getByText(/正文已核验.*利好/).click();
+  assert.match(await a.innerText(),/线索待核实.*未经核实/);
+  const item={title:'风险提示 <img src=x>',kind:'利空线索',date:day+' 10:10',url:'https://example.org/clue'};
+  portfolio.bulletins={state:'partial',at,rows:[{id:other,error:'获取异常',items:[]},{id,at,items:[item,
+    {...item,title:'中标',kind:'利好线索',url:'javascript:alert(1)'},{...item,kind:'待核实',title:'a'.repeat(200),url:'https://test:pwd@example.org'}]}]};
+  await page.clock.fastForward(16000);
+  await a.locator('.holdingHeadline').first().waitFor();
+  assert.match(await a.innerText(),/合同原文/);
+  assert.match(await a.innerText(),/10:15:00[\s\S]*利空线索.*风险提示.*10:10/);
+  assert.match(await b.innerText(),/获取异常/);
+  assert.equal(await a.locator('img').count(),0);
+  assert.deepEqual(await a.locator('a').evaluateAll(links=>links.map(a=>a.href)),[event.url,item.url]);
+  for(const width of [1280,1080,960,901,850,390,360]){
+   await page.setViewportSize({width,height:850});
+   assert.ok(await page.locator('.holdingsTable .scroll,.holdingFocus,.holdingGrid,.holdingNews,.holdingHeadline').evaluateAll(items=>items.every(n=>n.scrollWidth<=n.clientWidth+1)),'持仓展开溢出 '+width);
+  }
+  portfolio.bulletins={state:'error',at,rows:[{id,at,items:[],archive:[item],error:'已过期'}]};
+  await page.clock.fastForward(16000);
+  await a.getByText(/非实时核验结果/).waitFor();
+  assert.match(await a.locator('summary').first().innerText(),/当日历史线索/);
+  for(const [state,text] of [['loading','正在更新'],['error','获取失败'],['idle','等待获取'],['ok','本次已查来源未匹配标题']]){
+   portfolio.bulletins={state,at,rows:[{id,at,items:[]}]};
+   await page.clock.fastForward(16000);
+   await a.locator('.holdingBulletins').getByText(text,{exact:false}).waitFor();
+  }
+  assert.deepEqual(errors,[]);
+  console.log('持仓分股、本轮与同日顺序、理由隔离、盘前证据、标题状态、安全链接、刷新和七档宽度通过');
+ }finally{await page.close()}
+}

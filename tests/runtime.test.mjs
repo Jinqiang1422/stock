@@ -222,7 +222,10 @@ test('preview handles concurrent bars, invalid input, private APIs and HTML reva
     assert.deepEqual(simple.bars,bars[0].bars);
     const archives=async()=>revision((await readdir(join(cwd,'data'))).map(f=>join(cwd,'data',f)));
     const before=await archives();
-    const large=JSON.stringify({...current,op:'chat',prompt:'a'.repeat(48001)});
+    for(const [path,input] of [['studio',{op:'chat'}],['studio',{op:'ocr'}],['studio',{op:'heat',groups:[]}],['positions',{op:'import'}],['dsa',{group:'deep',op:'history'}]]){
+      assert.equal((await call(path,JSON.stringify({...current,...input}))).status,400,path+' '+input.op);
+    }
+    const large=JSON.stringify({...current,op:'reviewModel',prompt:'a'.repeat(48001)});
     assert.equal((await call('studio',large)).status,413);
     for(const path of ['ai-screen','research','pulse','studio']){
       const r=await fetch(origin+'/api/'+path,{method:'POST',headers:{origin,'X-Local':'1','Content-Type':'application/json'},

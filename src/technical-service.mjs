@@ -76,12 +76,13 @@ export function technicalService({market,strongScan,sequoia,aistock,flow,preview
     }
     return next;
   }
-  return async (snapshot,{ids,op,signature}={})=>{
+  return async (snapshot,{ids,op,signature,selection}={})=>{
     const result=op==='refresh'&&!preview?await updates(snapshot,()=>refresh(snapshot)):
       await reads(snapshot,()=>load(snapshot));
     if(!result||snapshot!==market())return null;
     const {index,sources}=result,book=flow?.forClose(snapshot.date);
     const version={revision:snapshot.revision,decisionId:snapshot.decisionId};
+    if(selection)return {...index.selection(book),sources,...version};
     if(ids)return {...index.evidence(new Set(ids),book),startMissing:sources.start.missing.filter(id=>ids.includes(id)),...version};
     const data={...index.list(book),sources,preview:!!preview,...version};
     const next=digest(data);

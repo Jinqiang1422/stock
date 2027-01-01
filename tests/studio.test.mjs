@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {indicators,lenses,sectorStats,phase,eventKind,correlation} from '../src/lens.mjs';
 import {createBriefs,equityCurve,matches,normalize,summary} from '../src/briefs.mjs';
-import {buildInflectionUniverse,inflectionScreen,parseMacro,headlines} from '../src/studio.mjs';
+import {createStudio,buildInflectionUniverse,inflectionScreen,parseMacro,headlines} from '../src/studio.mjs';
 import {createMonitor} from '../src/monitor.mjs';
 
 const id='sz300628',date='2026-12-15',next='2026-12-16';
@@ -192,4 +192,9 @@ test('新闻只收录标题关联且不过期的条目，不采用外部跳转�
   const item={date:date+' 12:00:00',code:'202612151234567890',title:'示例签署订单',url:'https://example.org/'};
   const result=headlines([item,item,{...item,title:'无关'},{...item,title:'示例过期',date:'2026-01-01 10:00:00'},{...item,title:'示例未来',date:next+' 09:00:00'}],stock,date+'T15:00:00');
   assert.equal(result.length,1);assert.equal(result[0].kind,'订单与合作');assert.equal(result[0].url,'https://finance.eastmoney.com/a/202612151234567890.html');
+});
+
+test('已移除的题材分组请求不能转为个股研究',async()=>{
+  const app=createStudio({market:()=>market,preview:true});
+  await assert.rejects(app.request({op:'heat',id,groups:[[id]]}),/已下线/);
 });

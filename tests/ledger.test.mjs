@@ -48,6 +48,8 @@ test('同日更新、次日留空、加仓不重置期限，清仓和撤销保�
  let date=day;
  const open=fixture(null,{now:()=>date+'T18:00:00',marketDate:()=>date}),m=await open();
  await record(m,order('buy',10,100,old.bought));
+ assert.equal(m.positions({includeQty:true})[0].qty,100);
+ assert.ok(!('qty' in m.positions()[0]));
  await record(m,daily);
  await record(m,{...daily,decision:'exit',reason:'预期落空'});
  const added=await record(m,order('buy',11,100,day));

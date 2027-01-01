@@ -9,22 +9,21 @@ const assert=require('node:assert/strict');
  try{
  await p.goto(base+'#desk-screen-sz000001');await p.getByText(/预览仅在内存保存/).waitFor();
  await p.selectOption('[data-choice]','balanced_alpha');await p.click('[data-do=screen]');
- await p.locator('[data-run]').waitFor(); console.log('picks',await p.locator('[data-out] tbody').first().locator('tr').count());
  await p.getByText('逐股因子与风险',{exact:true}).click();await check();
- await p.click('[data-do=history]');await p.click('[data-do=detail]');await p.click('[data-run]');
- await p.waitForSelector('#pool');assert.equal(await p.inputValue('#mode'),'local');assert.equal(await p.inputValue('#pool'),'batch');
- await p.fill('#count','2');await p.click('[data-op=start]');await p.locator('[data-op=save]').nth(1).waitFor();await check();console.log('local reports OK');
- await p.click('[data-op=save]');await p.uncheck('#mine');await p.waitForSelector('[data-history] [data-op=delete]');
- for(const type of ['md','png']){const event=p.waitForEvent('download');await p.locator(`[data-history] [data-op=${type}]`).first().click();const dl=await event;assert.equal(await dl.failure(),null);console.log(type,'OK')}
- await p.locator('[data-history] [data-op=track]').first().click();
- await p.getByText(/尚未保存。请核对动作/).waitFor();assert.match(await p.inputValue('[name=thesis]'),/收盘/);
- assert.equal(await p.inputValue('[name=score]'),'');await check();console.log('draft OK');
- const id=p.url().split('-').at(-1);
- await p.goto(base+'#desk-deep-'+id);await p.waitForSelector('#pool');await p.selectOption('#pool','');await p.click('[data-op=start]');
- await p.locator('[data-jobs] [data-op=save]').nth(2).waitFor();await p.locator('[data-jobs] [data-op=save]').first().click();
- await p.locator('[data-compare] summary').click();assert.equal(await p.locator('[data-diff] article').count(),2);await check();console.log('compare OK');
- await p.goto(base+'#desk-chips-sz000001');
- for(const [op,text] of [['industry','同日收盘匹配'],['funds','最新连续净流入'],['cost','估算均价'],['dragon','最近上榜']]){
- await p.click(`[data-op=${op}]`);await p.locator('[data-out]').filter({hasText:text}).waitFor();await check();console.log(op,'OK')}
+ await p.click('[data-do=history]');await p.click('[data-do=detail]');
+ await p.getByText('逐股因子与风险',{exact:true}).waitFor();
+ assert.equal(await p.locator('a[href^="#desk-deep"]').count(),0);await check();
+ for(const op of ['industry','funds','cost','dragon']){
+   const result=await p.evaluate(async op=>{
+     const res=await fetch('/api/dsa',{method:'POST',headers:{'X-Local':'1','Content-Type':'application/json'},
+       body:JSON.stringify({date:db.date,revision:db.revision,decisionId:db.decisionId,group:'chips',id:'sz000001',op})});
+     if(!res.ok)throw Error('筹码后台查询失败 '+op+' '+res.status);
+     return res.json();
+   },op);
+   if(op==='industry')assert.ok(result.covered>0);
+   else if(op==='cost')assert.ok(result.estimate?.avg_cost>0);
+   else assert.ok(Array.isArray(result.rows));
+   console.log(op,'OK');
+ }
  }catch(e){console.log('errors',errors,await p.locator('#deskBody [role=status]').allTextContents(),(await p.locator('#deskBody [data-out]').allTextContents()).join('').slice(0,100));throw e}finally{await b.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

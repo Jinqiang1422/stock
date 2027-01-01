@@ -52,7 +52,7 @@
     const c=v.changes;
     const head=preview?dCard('待核验 · 尚未写入',dNote(esc(message))+(c.broker?dNote(`${esc(brokers[c.broker])} · ${c.count} 行，新增 ${c.added}，跳过重复 ${c.duplicates}。字段：${esc(Object.values(c.columns).filter(Boolean).join('、'))}。费税列：${esc(c.fees.join('、')||'未提供')}。`):'')+
       (c.missingFees?.length?`<label><input data-zero type="checkbox"> 对账单缺少${esc(c.missingFees.join('、'))}列，我已核实这些缺项确实为零</label>`:'')+(c.invalidated?dNote(`补录将使 ${c.invalidated} 个历史快照失效。`):'')+`<div class="d-form">${v.token?'<button class="primary" data-confirm>确认写入独立账户</button>':''}<button data-cancel>取消预览</button></div>`):
-      dCard('独立账户 · '+(v.temporary?'临时预览':'本机加密'),dNote('不读取或迁移正式交易账本，不修改手记、策略或提醒。每次确认同时记录所选账户的本期资产及模拟触发。')+
+      dCard('独立账户 · '+(v.temporary?'临时预览':'本机加密'),dNote('这里独立对账，不与正式交易账本或提醒同步。每次确认同时记录本期资产及模拟触发。')+'<a class="link" href="#holdings">我的持仓 · 记录操作、理由与核查消息 →</a>'+
         `<div class="d-form"><select aria-label="选择账户" data-account><option value="0">合并视图</option>${v.accounts.map(a=>`<option value="${a.id}" ${v.scope===a.id?'selected':''}>${esc(a.name)}</option>`).join('')}</select>`+Object.entries({hold:'持仓',edit:'录入与对账',flow:'流水',history:'净值',risk:'风险'}).map(([k,label])=>`<button data-tab="${k}" class="${k===tab?'primary':''}">${label}</button>`).join('')+'</div>'+
         form('create','<label>账户名称<input name="name" maxlength="30" required placeholder="不填券商账号"></label>','新增账户')+(v.totals.total_equity!=null?form('snapshot','','预览并记录快照'):'')+dNote(esc(message)));
     el.innerHTML='<div data-msg role="status"></div>'+head+(v.accounts.length?details(v,preview):dNote('请先新增账户，再明确确认期初现金。'));

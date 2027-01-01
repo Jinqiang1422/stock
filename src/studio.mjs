@@ -1,12 +1,10 @@
 import {createCodex,CodexError} from './codex.mjs';
 import {periods,table,numeric} from './fundamentals.mjs';
 import {archiveMonitor,researchHistory} from './research-history.mjs';
-import {readReplay} from './history.mjs';
 import {clock} from './runtime.mjs';
-import {stockId} from './storage.mjs';
 import {requestCache} from './snapshots.mjs';
 import {research,universe} from './research.mjs';
-import {lenses,indicators,phase,avg,change,eventKind,explain,sectorStats,correlation} from './lens.mjs';
+import {lenses,indicators,phase,change,eventKind,explain,sectorStats,correlation} from './lens.mjs';
 
 // News is a separate, live information stream. It is never part of a historical decision.
 export function headlines(rows,stock,stamp){
@@ -93,29 +91,6 @@ export function inflectionScreen(market,data,criteria={}) {
   return {mode:'inflection',date:data.date,period:data.period,previousPeriod:data.previousPeriod,total:eligible,covered:eligible-missing,missing,rules,matches};
 }
 
-async function heat(m,custom){
-  const calendar=await readReplay('benchmark-'+m.date),days=[];
-  if(calendar.at(-1)?.date!==m.date)throw Error('基准不匹配');
-  for(const {date} of calendar.slice(-10)){
-    const rows=await readReplay('values-'+date).catch(()=>[]);
-    const stocks=rows.filter(v=>v.TRADE_DATE.startsWith(date)&&v.CLOSE_PRICE>0&&Number.isFinite(v.CHANGE_RATE)).map(v=>({id:stockId(v.SECURITY_CODE),sector:v.BOARD_NAME,pct:v.CHANGE_RATE}));
-    const groups=sectorStats(stocks);
-    for(const [i,ids] of custom.entries()){
-      const subset=stocks.filter(s=>ids.includes(s.id));
-      if(!subset.length||subset.length!==ids.length)continue;
-      const group=sectorStats(subset.map(s=>({...s,sector:'custom'}))).get('custom');
-      groups.set('@'+i,{...group,key:'@'+i,lead:group.pct-avg(stocks.map(s=>s.pct))});
-    }
-    days.push(groups);
-  }
-  const groups=Array.from(days.at(-1).values()).filter(g=>g.key.startsWith('@')||g.n>=5).map(g=>{
-    const changes=days.map(d=>d.get(g.key)?.lead),sums=[1,3,5,10].map(n=>{
-      const tail=changes.slice(-n);return tail.length===n&&tail.every(Number.isFinite)?tail.reduce((a,b)=>a+b,0):null;
-    });
-    return {...g,sums,stage:sums[1]==null?'待核验':g.lead>0?(sums[1]>g.lead?'延续':'转强'):(sums[1]>0?'分化':'走弱')};
-  }).sort((a,b)=>b.lead-a.lead);
-  return {groups,phase:phase(m.overview.trend),trend:m.overview.trend};
-}
 const etfs=['sh510300','sh510500','sh518880','sh512480','sz159915','sh513100','sh513180','sh513500','sh513520','sh512880','sh512800','sh512660'];
 const symbols=['usIXIC','usINX','usDJI','hkHSI','hkHSTECH','usNVDA','usMSFT','usGOOGL','usMETA','usAAPL'];
 async function download(url){
@@ -189,9 +164,8 @@ export function createStudio({market,monitor,loadBars,automation,flow,preview,co
   async function execute(m,input,signal){
     const {op,id}=input,stock=m.stocks.find(s=>s.id===id),key=m.decisionId;
     if(op==='config')return {...await codex.config(),preview};
-    if((op==='chat'||op==='ocr')&&input.consent!=='codex')throw new CodexError('请刷新看板，确认使用 Codex 后重试。');
+    if(op==='reviewModel'&&input.consent!=='codex')throw new CodexError('请刷新看板，确认使用 Codex 后重试。');
     if(op==='review')return {peers:explain(m),pool:m.plan?.pool?.length};
-    if(op==='ocr')return codex.ask(input,null,signal);
     if(op==='growth'){
       const data=await growthCache(key,()=>buildInflectionUniverse(m));
       const result=inflectionScreen(m,data,input.filters);
@@ -200,11 +174,6 @@ export function createStudio({market,monitor,loadBars,automation,flow,preview,co
       return result;
     }
     if(op==='world')return cache(key+op,()=>world(m));
-    if(op==='heat'){
-      const groups=input.groups??[];
-      if(!Array.isArray(groups)||groups.length>12||groups.some(a=>!Array.isArray(a)||a.length>50||a.some(id=>typeof id!=='string'||!/^(sh|sz|bj)\d{6}$/.test(id))))throw Error('主题范围无效');
-      return cache(key+op+JSON.stringify(groups),()=>heat(m,groups));
-    }
     if(op==='history'){
       await capture();const n=[20,60,120].includes(input.window)?input.window:120;
       const status=health();
@@ -218,6 +187,7 @@ export function createStudio({market,monitor,loadBars,automation,flow,preview,co
       return {...await risk(m,rows,loadBars),summary,asOf};
     }
     if(op==='automation')return automation.request(input);
+    if(!['report','reviewModel','news'].includes(op))throw new CodexError('该功能已下线。');
     if(!stock)throw Error('股票不存在');
     if(op==='news')return cache(key+op+id,()=>newsFor(stock));
     const report=await cache(key+id,async()=>{
@@ -230,13 +200,15 @@ export function createStudio({market,monitor,loadBars,automation,flow,preview,co
       return {date:m.date,stock,events,f,group,mood,...tests,selected:m.picks.includes(id),score:a?.score,sectorRisk:m.strategy.label,
         previous:f&&r.financials.find(v=>v.disclosed<m.date&&v.period===periods(f.period)[0]),policy:m.strategy.policy?.summary,cap:m.strategy.cap};
     });
-    if(op==='chat'){
+    if(op==='reviewModel'){
       const tape=flow?.status()?.snapshot;
       const funds=tape?.day===m.date&&tape.samples>0?{at:tape.at,samples:tape.samples,netTop10:tape.tracked?.net?.[id]?.hits??null}:null;
       const a=m.analysis[id];
       const admission=report.selected&&a?{samples:a.trades.length,stops:a.stops,net:a.net,score:a.score,factors:a.factors}:null;
       if(m!==market()||signal?.aborted)throw new CodexError('请求已中止或数据已更新，请刷新页面。');
-      return codex.ask(input,{...report,funds,admission},signal);
+      const review={op:'chat',consent:input.consent,configId:input.configId,
+        messages:[{role:'user',content:'按基本面、量价、行业、资金、事件、风险六个视角，分别列明有日期的数据、支持和反面证据。结尾给出分歧、待核验项与逻辑失效条件。缺少数据明确写待核验，不能用上榜次数推断机构意图，不能预测收益。'}]};
+      return codex.ask(review,{...report,funds,admission},signal);
     }
     return report;
   }

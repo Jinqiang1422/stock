@@ -59,7 +59,9 @@ export async function universe(market) {
 }
 export async function announcements(id){
   const response = await json('https://np-anotice-stock.eastmoney.com/api/security/ann?sr=-1&page_size=10&page_index=1&ann_type=A&client_source=web&stock_list='+id.slice(2));
-  return response.data.list.filter(item => /^AN\d+$/.test(item.art_code)).map(item => ({
+  const items=response.data.list;
+  if(items.some(item=>item.codes!=null&&(!Array.isArray(item.codes)||!item.codes.some(c=>c.stock_code===id.slice(2)))))throw Error('公告证券代码不匹配');
+  return items.filter(item => /^AN\d+$/.test(item.art_code)).map(item => ({
     date:item.notice_date.slice(0,10), title:item.title, source:'东方财富',
     url:`https://data.eastmoney.com/notices/detail/${id.slice(2)}/${item.art_code}.html`
   }));

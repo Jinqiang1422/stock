@@ -5,7 +5,7 @@ const yoy=n=>Number.isFinite(n)?pct(n):'—';
 const money=n=>Number.isFinite(n)?fix(n/1e8):'—';
 const labelStock=id=>lookup[id]?name(id):esc(id);
 async function api(part,input,signal){
-  const linked=['dsa','studio','technical','evidence','strong-start','ai-screen','research','pulse'].includes(part);
+  const linked=['decisions','dsa','studio','technical','evidence','strong-start','ai-screen','research','pulse'].includes(part);
   if(linked)input={...input,date:db.date,revision:db.revision,decisionId:db.decisionId};
   const r=await fetch('/api/'+part,{signal,method:'POST',headers:{'X-Local':'1','Content-Type':'application/json'},body:JSON.stringify(input)});
   const data=await r.json();

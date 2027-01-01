@@ -359,8 +359,8 @@ export async function createMonitor({storage,notify,bound,stocks,stockById=id=>s
     if(!response.problem&&!['remove','observe'].includes(input.op))void tick();
     return response;
   }
-  function positions(){
-    return list.map(({id,name,bought,cost})=>({id,name,bought,cost}));
+  function positions({includeQty=false}={}){
+    return list.map(({id,name,bought,cost})=>({id,name,bought,cost,...(includeQty?{qty:book.accounts.get(id)?.qty??null}:{})}));
   }
   return {request,tick,positions};
 }

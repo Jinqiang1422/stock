@@ -2,14 +2,14 @@ import {createBridge} from './bridge.mjs';
 import {stale} from '../http.mjs';
 import {clock} from '../runtime.mjs';
 
-export const groups=['health','screen','accounts','decisions','rotation','chips','feeds','alarms','deep','channels'];
+export const groups=['health','screen','accounts','decisions','rotation','chips','feeds','channels'];
 const timestamp=()=>clock().slice(0,19);
 function safeMessage(error){
   const text=error?.message;
   if(error?.name==='AbortError'||error?.name==='TimeoutError')return '查询已取消或超时，请重试。';
   return typeof text==='string'&&/[\u4e00-\u9fff]/.test(text)&&text.length<=180&&!/[\\/<>@]|token|secret|password|https?:|key=/i.test(text)?text:'研究暂不可用，请检查数据或稍后重试。';
 }
-export function dsaApi({post,market,state,preview,storage,...services}){
+export function dsaApi({post,market,preview,storage,...services}){
   const bridge=createBridge(),memory=new Map(),events=new Map(),inflight=new Set();
   const store=preview?key=>({load:async()=>structuredClone(memory.get(key)??null),save:async v=>memory.set(key,structuredClone(v))}):storage;
   const disabled=new Set((process.env.ZHISHI_DISABLE_DSA||'').split(','));
@@ -43,13 +43,5 @@ export function dsaApi({post,market,state,preview,storage,...services}){
       return send({problem},422);
     }finally{if(exclusive)inflight.delete(key)}
   },{versioned:true,limit:1024*1024});
-  if(!preview&&!disabled.has('all')&&!disabled.has('alarms')){
-    setInterval(async()=>{
-      try{
-        const {tick}=await import('./alarms.mjs'),{data,stocks}=state();
-        await tick(context('alarms',{},data,stocks,AbortSignal.timeout(14000)));
-      }catch{events.set('alarms',{...events.get('alarms'),failed:timestamp()})}
-    },15000).unref();
-  }
   return bridge;
 }

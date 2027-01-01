@@ -200,7 +200,7 @@ export function noticeStatus(items,date) {
   }
   return 'clear';
 }
-async function checkNotices(id,date,persist) {
+export async function checkNotices(id,date,persist) {
   const load=async()=>{
     const day=offset=>new Date(Date.parse(date)+offset*86400000).toISOString().slice(0,10);
     const params=new URLSearchParams({sr:-1,page_size:100,page_index:1,ann_type:'A',stock_list:id.slice(2),begin_time:day(-16),end_time:day(3)});

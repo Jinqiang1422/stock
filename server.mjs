@@ -7,6 +7,7 @@ import {requestCache,revision,refreshQueue} from './src/snapshots.mjs';
 import {createFlowMonitor,createQuoteService} from './src/flow.mjs';
 import {access} from 'node:fs/promises';
 import {barsFor} from './src/research.mjs';
+import {createDecisions} from './src/decision-service.mjs';
 import {clock,pathTo} from './src/runtime.mjs';
 import {refresh} from './src/market.mjs';
 import {localServer} from './src/http.mjs';
@@ -52,15 +53,19 @@ if(build){
   const getQuotes=createQuoteService({live:()=>flow?.live()??{}});
   const health=()=>studio.health();
   const common={post,preview,market,storage,notify,flow,getQuotes,loadBars};
-  const {radar,monitor,checkpoints,morning}=await portfolioApi({...common,state,health,bound,close:async day=>{
+  let decisions;
+  const {radar,monitor,checkpoints,morning,bulletins}=await portfolioApi({...common,evidence:id=>decisions?.evidence(id),state,health,bound,close:async day=>{
     const data=market();
     if(data.date!==day||data.plan?.version!==3||data.plan.risk?.originalCap==null||data.plan?.incomplete||data.strategy.policy?.missing.length)await check();
     if(market().date===day)await deliver();
     return market();
   }});
   const codex=createCodex();
-  const {sequoia,automation,studio,aistock,strongScan}=await researchApi({...common,monitor,codex});
-  dsaApi({...common,state,monitor,studio,codex,health});
+  const {sequoia,automation,studio,aistock,strongScan,technical}=await researchApi({...common,monitor,codex});
+  const bridge=dsaApi({...common,monitor,studio,codex,health});
+  decisions=createDecisions({...common,technical,monitor,checkpoints,studio,bridge});
+  void decisions.tick();
+  setInterval(decisions.tick,15000).unref();
   marketApi({post,get,market,check,deliver,loadBars,install,flow,sequoia,aistock,health});
   listen();
   // Only the background job, never a page request, consumes external CLI updates.
@@ -105,6 +110,10 @@ if(build){
     }
     void flow.tick();setInterval(flow.tick,10000);
     if(checkpoints){void checkpoints.tick();setInterval(checkpoints.tick,5000)}
+    if(bulletins){
+      const check=()=>bulletins.tick().catch(()=>console.warn('持仓公告核查未完成'));
+      check();setInterval(check,60000);
+    }
     if(morning){void morning.tick();setInterval(morning.tick,2000)}
     tick(true);
     setInterval(tick,5*60000);

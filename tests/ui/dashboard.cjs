@@ -15,12 +15,17 @@ const screenshots=resolve(root,'data/screenshots');
   p.setDefaultTimeout(3000);
   const policy=require('../../data/market.json').plan?.risk?.policy;
   if(policy){
-    await p.locator('.homeMore > summary').click();
+    await p.locator('#marketDetails > summary').click();
     await p.locator('.policy-panel summary').click();
     assert.equal(await p.locator('.policy-panel li a').count(),policy.events.length+policy.pending.length);
     await p.locator('.policy-panel summary').click();
   }
-  await p.click('#mainNav a[href="#picks"]');await p.locator('.pick-summary .decision').waitFor();
+  const openPlan=async()=>{
+    await p.click('#mainNav a[href="#home"]');
+    await p.click('#researchMenu');
+    await p.click('.desk-directory a[href="#picks"]');
+  };
+  await openPlan();await p.locator('.pick-summary .decision').waitFor();
   const count=await p.locator('.card-hit:visible').count();
   assert.ok(count<=3);
   if(count){
@@ -97,9 +102,9 @@ const screenshots=resolve(root,'data/screenshots');
     await p.setViewportSize({width:1440,height:980});
     await p.screenshot({path:resolve(screenshots,'portfolio.png')});
   }
-  assert.equal(await p.locator('nav > a').count(),4);
+  assert.equal(await p.locator('#mainNav > a').count(),3);
   await p.locator('#mainNav a[href="#watch"]').click();await p.locator('.primary').click();await p.fill('#query','600519');await p.locator('.result .star').click();await p.locator('.stocklink').waitFor();
-  await p.locator('#mainNav a[href="#picks"]').click();await p.locator(count?'.pick.selected':'.plan-empty').waitFor();
+  await openPlan();await p.locator(count?'.pick.selected':'.plan-empty').waitFor();
   await p.reload(); await p.locator(count?'.pick.selected':'.plan-empty').waitFor();
   for(let w of [1280,1080,960,780,600,390,360]){
    await p.setViewportSize({width:w,height:830});
@@ -137,7 +142,7 @@ const screenshots=resolve(root,'data/screenshots');
     await route.fulfill({response,body:html.slice(0,start)+JSON.stringify(db)+html.slice(end)});
   });
   await p.goto(fixture);
-  await p.click('nav a[href="#picks"]');
+  await openPlan();
   await p.locator('.card-hit').click();
   await p.locator('.plot svg').waitFor();
   await p.locator('#studyEvidence a[href="#flow"]').waitFor();
@@ -149,7 +154,7 @@ const screenshots=resolve(root,'data/screenshots');
   await p.click('.studyPick');
   await p.waitForSelector('#studyResult');
   await p.evaluate(()=>{db.incomplete=true});
-  await p.click('nav a[href="#picks"]');
+  await openPlan();
   await p.getByText('数据待核验',{exact:true}).waitFor();
   assert.equal(await p.locator('.card-hit,.studyPick').count(),0);
   assert.equal(problems.length,0);

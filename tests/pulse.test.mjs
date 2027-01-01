@@ -88,3 +88,34 @@ test('不足窗口不按完整窗口预警，空仓及缺回测明示',()=>{
   assert.equal(h.ratio,null);assert.equal(h.next,null);assert.deepEqual(h.reasons,[]);
   assert.equal(health(null),null);
 });
+
+test('热门行业上升股：按涨跌幅还原均线，不受历史原价除权跳变影响，不依赖代表股前五或财报评分',()=>{
+  const days=daysOf(21,(i,k)=>row(k,k===0?2:k<5?1:0,{close:i<10?100:10,amount:k===0?900:100}));
+  const p=observe(days,new Map([['sz000000',{disclosed:date(22),profit:2,growth:10,revenueGrowth:2}]]));
+  assert.deepEqual(p.focus,{industries:1,checked:1,rising:1,active:1});
+  const g=p.sectors.find(s=>s.hot),[r]=g.risers;
+  assert.equal(g.covered,0);assert.equal(g.week,6.15);assert.equal(r.id,'sz000000');
+  assert.equal(r.week,10.41);assert.equal(r.month,48.59);assert.equal(r.ma5,9.62);assert.equal(r.ma20,8.34);
+  assert.equal(observe(days.slice(1)).focus.rising,0);
+  for(const s of days.at(-1).all)s.amount=null;
+  const sparse=observe(days).sectors.find(s=>s.hot);
+  assert.equal(sparse.leaders.length,0);assert.equal(sparse.risers[0].active,null);
+});
+
+test('相对抗跌不是热门，弱势反弹或收盘跌破短均线不是上升股',()=>{
+  const bear=observe(daysOf(21,(_,k)=>row(k,k<5?-1:-2)));
+  assert.equal(bear.sectors[0].phase,'持续领先');assert.equal(bear.focus.industries,0);
+  const narrow=observe(daysOf(21,(_,k)=>row(k,k===0?6:k<5?-0.2:-1)));
+  assert.equal(narrow.focus.industries,0);
+  for(const pct of [i=>i<15?-3:2,i=>i===20?-5.5:3]){
+    const p=observe(daysOf(21,(i,k)=>row(k,k===0?pct(i):k<5?1:-2)));
+    assert.equal(p.focus.checked,1);assert.equal(p.focus.rising,0);
+  }
+});
+
+test('停牌、缺日、特殊股和无效价格不进入上升股，不能拿缺失日当平盘',()=>{
+  for(const props of [{traded:false},{volume:0},{amount:0},{name:'*ST样本'},{name:'N样本'},{pct:null},{close:Infinity}]){
+    const p=observe(daysOf(21,(i,k)=>row(k,k===0?2:k<5?1:0,i===4&&k===0?props:{})));
+    assert.equal(p.focus.industries,1);assert.equal(p.focus.checked,0);assert.equal(p.focus.rising,0);
+  }
+});

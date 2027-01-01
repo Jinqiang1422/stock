@@ -81,3 +81,12 @@ test('价格与公告跨重启去重，首次获取只记录公告基线',async(
   await radar.tick();assert.equal(state.events.length,2);
   await (await createRadar(options)).tick();assert.equal(state.events.length,2);
 });
+
+test('公告索引显式指向其他证券时，不能用请求代码拼出伪匹配链接',async t=>{
+  const {announcements}=await import('../src/research.mjs');
+  const row={title:'业绩预告',notice_date:'2026-12-14',art_code:'AN1234',codes:[{stock_code:'600000'}]};
+  t.mock.method(globalThis,'fetch',async()=>Response.json({data:{list:[row]}}));
+  await assert.rejects(announcements(id),/代码不匹配/);
+  row.codes.push({stock_code:id.slice(2)});
+  assert.equal((await announcements(id))[0].url,'https://data.eastmoney.com/notices/detail/300476/AN1234.html');
+});

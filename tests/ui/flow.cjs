@@ -18,7 +18,11 @@ const {resolve}=require('node:path');
     let state={active:true,snapshot,warning:''};
     await page.route('**/api/flow',r=>r.fulfill({json:state}));
     await page.goto('http://127.0.0.1:'+(process.env.PORT||5188)+'/');
-    await page.locator('#sectionNav a[href="#flow"]').click();
+    const openFlow=async()=>{
+      await page.click('#researchMenu');
+      await page.click('.desk-directory a[href="#flow"]');
+    };
+    await openFlow();
     const leaders=page.locator('#flowBoard section tbody tr');
     await leaders.first().waitFor();
     assert.equal(await leaders.count(),10);
@@ -33,9 +37,8 @@ const {resolve}=require('node:path');
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
     }
     await page.locator('nav a[href="#home"]').click();
-    await page.locator('#sectionNav a[href="#flow"]').waitFor();
     state={active:false,snapshot:null,warning:''};
-    await page.locator('#sectionNav a[href="#flow"]').click();
+    await openFlow();
     await page.locator('#flowBoard .empty').waitFor();
     assert.equal(await leaders.count(),0);
     const close=JSON.parse(JSON.stringify(snapshot));

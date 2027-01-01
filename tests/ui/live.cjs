@@ -35,6 +35,7 @@ const base='http://127.0.0.1:'+(process.env.PORT||5188);
     const close=await p.evaluate(()=>db.stocks.find(s=>s.id==='sh600519').close);
     assert.match(await p.locator('#liveInfo').innerText(),/东方财富 .*10:01:00/);
     assert.match(await p.locator('#market').innerText(),/15\.25/);
+    await p.locator('#marketDetails > summary').click();
     assert.match(await p.locator('.breadth').innerText(),/现价 · 1 只/);
     await p.locator('#dataHealth').filter({hasText:'资金采样不足 16 / 31 次'}).click();
     await p.locator('.source-row').first().waitFor();

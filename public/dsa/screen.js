@@ -10,7 +10,7 @@
   const button=(action,text)=>`<button type="button" class="link" data-do="${action}">${text}</button>`;
   const showJson=obj=>`<pre class="d-message">${esc(JSON.stringify(obj,null,2))}</pre>`;
   const q=s=>el.querySelector(s);
-  el.innerHTML=dCard('多策略选股',dNote(`研究专用 · ${esc(db.date)} 收盘。手动运行才补查公开行情，不改变每日精选。${state.preview?'预览仅在内存保存。':''}`)+
+  el.innerHTML=dCard('多策略选股',dNote(`研究专用 · ${esc(db.date)} 收盘。首页自动核对候选的模板条件。这里可另跑全市场筛选，不改变每日精选。${state.preview?'预览仅在内存保存。':''}`)+
     `<div class="d-form"><label>策略<select data-choice>${items.map(s=>`<option value="${esc(s.name)}">${esc(s.display_name)} · ${esc(s.name)}</option>`).join('')}</select></label><button class="primary" data-do="screen">运行筛选</button>${button('history','筛选历史与对比')}</div><div data-config></div>`)+
     dCard('单股条件核验',`<div data-symbol></div><div class="d-form">${button('check',`核验 ${esc(id.slice(2))} 的 ${cn.length} 个策略`)}</div>`)+
     '<p class="d-note" role="status"></p><div data-out></div>';
@@ -52,7 +52,6 @@
       dNote('按原始因子分、风险扣分、组合调整和评分卡得出最终排名。风险分越高风险越大。')+
       (r.picks.length?dTable(['排名','股票','因子分','风险分','风险扣分','组合扣分','评分卡调整','最终分'],r.picks.map(p=>[value(p.rank),`<a class="link" href="#desk-screen-${esc(p.id)}">${esc(p.name)} ${esc(p.code)}</a>`,value(p.screen_score),value(p.risk_score),value(p.risk_penalty),value(p.portfolio_penalty),value(p.post_analysis_score_deltas.scorecard),value(p.final_score)])):
         dNote('没有入选候选，请核对缺失字段和筛选过程。'))+
-      (allowAI&&r.picks.length?`<a class="link" data-run="${esc(r.run_id)}" href="#desk-deep">前 N 名批量研究 →</a> `:'')+
       (allowAI&&state.canRerank&&r.picks.length?button('rerank','调用模型重排本次候选')+'<div data-ai></div>':'')+
       details('逐股因子与风险',dNote('实际权重：'+pairs(r.effective_factor_weights))+r.picks.map(p=>`<article><b>${esc(p.name)}</b><p>${pairs(p.factor_scores)}</p><p>风险：${esc(p.risk_flags.join('、')||'无已知命中')}</p></article>`).join(''))+
       details('筛选过程与数据质量',r.stages.map(s=>`<b>${s.phase==='daily'?'日线复核':'收盘快照'}</b>`+dTable(['淘汰条件','本步剔除','剩余','剔除样本'],s.steps.map(t=>[label(t.filter),value(t.removed),value(t.after),esc((t.samples||[]).map(x=>x.code).join('、'))]))).join('')+r.degradation.map(v=>dNote(esc(v))).join(''))+
@@ -101,5 +100,5 @@
     }catch(e){status.textContent=e.message+(op==='rerank'?' 原始排名已保留。':'')}
     finally{busy=false;choice.disabled=false}
   }
-  el.onclick=e=>{if(e.target.dataset.run)sessionStorage.setItem('dsa-run',e.target.dataset.run);const action=e.target.closest('[data-do]')?.dataset.do;if(action)act(action)};
+  el.onclick=e=>{const action=e.target.closest('[data-do]')?.dataset.do;if(action)act(action)};
 })
