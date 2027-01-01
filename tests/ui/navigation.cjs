@@ -30,7 +30,18 @@ const base='http://127.0.0.1:'+(process.env.PORT||5188)+'/';
     await p.waitForURL('**/#test');
     await p.goBack();await p.waitForSelector('#sectionNav a[href="#picks"][aria-current]');
     await p.goForward();await p.waitForSelector('#sectionNav a[href="#test"][aria-current]');
-    const groups={home:['home','pulse','flow'],picks:['picks','strong-start','ai','sequoia','serenity','stage','test'],watch:['watch','lab','radar'],holdings:[]};
+    const groups={
+      home:[['home'],['pulse','desk-heat','desk-world'],['flow'],['desk-news','desk-brief']],
+      picks:[['picks','desk-review'],['technical'],['ai','desk-growth'],['serenity'],['test','desk-history']],
+      watch:[['watch','desk-imports'],['lab','desk-report','desk-chat'],['radar','desk-alerts']],
+      holdings:[['holdings'],['desk-risk']]
+    };
+    const labels={
+      home:['概览','市场观察','主力资金','资讯简报'],
+      picks:['每日精选','技术选股','条件选股','X 观察','策略复盘'],
+      watch:['自选管理','个股投研','盯盘预警'],
+      holdings:['我的持仓','组合风险']
+    };
     for(const width of [320,360,390,800,1080,1440]){
       await p.setViewportSize({width,height:830});
       await link('home').click();await p.waitForSelector('.breadth');
@@ -41,21 +52,56 @@ const base='http://127.0.0.1:'+(process.env.PORT||5188)+'/';
         await link(key).click();
         await p.waitForSelector('#mainNav a[href="#'+key+'"][aria-current]');
         assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth),width,key+' '+width);
-        assert.deepEqual(await p.locator('#sectionNav a').evaluateAll(a=>a.map(n=>n.hash.slice(1))),groups[key]);
+        assert.deepEqual(await p.locator('#sectionNav a').allTextContents(),labels[key]);
+        assert.equal(await p.locator('#sectionNav a').evaluateAll(a=>new Set(a.map(n=>n.offsetTop)).size),1,key+' '+width);
       }
     }
     await link('watch').click();await p.click('#sectionNav a[href="#radar"]');
     await p.waitForSelector('#thresholdForm');
+    await p.goto(base+'#lab-sh600519');
+    await p.locator('#viewNav').getByRole('link',{name:'决策报告'}).click();
+    await p.waitForURL('**/#desk-report-sh600519');
+    await p.locator('#sectionNav').getByRole('link',{name:'盯盘预警'}).click();
+    await p.waitForSelector('#thresholdForm');
+    assert.equal(await p.locator('#symbolForm input').inputValue(),'600519');
+    await p.locator('#viewNav').getByRole('link',{name:'智能预警'}).click();
+    await p.waitForURL('**/#desk-alerts-sh600519');
+    await p.goBack();await p.waitForSelector('#thresholdForm');
+    await p.goBack();await p.waitForSelector('#viewNav a[aria-current][href="#desk-report-sh600519"]');
+    await p.goto(base+'#lab-sz999999');
+    await p.getByText(/股票不在当前快照中/).waitFor();
+    assert.equal(await p.locator('#studyResult').count(),0);
+    for(const [hash,selector] of [['strong-start','#strongStart'],['sequoia','#sx'],['stage','#stageBoard']]){
+      await p.goto(base+'#'+hash);
+      await p.waitForSelector('#technical-detail '+selector);
+      assert.equal(await p.locator('#sectionNav a[aria-current]').innerText(),'技术选股');
+      assert.equal(await p.locator('#viewNav').isVisible(),false);
+      assert.equal(await p.locator('#content h1').count(),1);
+    }
+    await p.goto(base+'#positions');await p.waitForSelector('#portfolio');
     await p.goto(pathToFileURL(resolve(__dirname,'../../index.html')).href);
     for(const [key,tools] of Object.entries(groups)){
       await link(key).click();
-      for(const sub of tools){
-        await p.click('#sectionNav a[href="#'+sub+'"]');
-        await p.waitForSelector('#sectionNav a[href="#'+sub+'"][aria-current]');
-        assert.equal(await nav.locator('[aria-current]').getAttribute('href'),'#'+key);
-        if(sub==='strong-start')assert.match(await p.innerText('#content'),/离线.*启动看板/);
+      for(const [index,modes] of tools.entries()){
+        const group=p.locator('#sectionNav a').nth(index);
+        await group.click();
+        await p.waitForSelector('#sectionNav a[aria-current]:nth-child('+(index+1)+')');
+        assert.equal(await p.locator('#viewNav').isVisible(),modes.length>1);
+        for(const [n,sub] of modes.entries()){
+          if(modes.length>1){
+            const mode=p.locator('#viewNav a').nth(n);
+            await mode.click();
+            await p.waitForSelector('#viewNav a[aria-current]:nth-child('+(n+1)+')');
+          }
+          assert.equal(new URL(p.url()).hash.replace(/-(sh|sz|bj)\d{6}$/,''),'#'+sub);
+          assert.equal(await nav.locator('[aria-current]').getAttribute('href'),'#'+key);
+          assert.equal(await p.locator('#sectionNav [aria-current]').innerText(),labels[key][index]);
+          if(sub==='technical')assert.match(await p.innerText('#content'),/离线/);
+          if(sub.startsWith('desk-'))assert.match(await p.innerText('#deskBody'),/联网研究台/);
+        }
       }
     }
+    await link('holdings').click();await p.waitForSelector('#portfolio');
     assert.match(await p.locator('#portfolio').innerText(),/离线快照不含持仓/);
     assert.equal(await p.locator('#newPosition').isDisabled(),true);
     assert.deepEqual(errors,[]);

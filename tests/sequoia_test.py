@@ -87,6 +87,22 @@ class SequoiaTests(unittest.TestCase):
                 self.assertIsNone(select_market(self.settings, last)[0])
                 choose.assert_called_once_with(self.settings)
 
+    @patch("sequoia.shanghai_now", return_value=datetime(2027, 1, 1, 9))
+    def test_only_pinned_close_scan_can_replay_a_completed_prior_day(self, now):
+        from sequoia import shared_close
+        from types import SimpleNamespace
+
+        settings = SimpleNamespace(data_provider="tickflow")
+        data = dict(unified=True, date="2026-12-31", plan={"date": "2026-12-31"}, stocks=[{}] * 5000)
+        with patch("sequoia.active_close", return_value=data), patch("sequoia.gzip.open", side_effect=FileNotFoundError):
+            self.assertIsNone(shared_close(settings, Path("."), "rev"))
+            self.assertIsNone(shared_close(settings, Path("."), None, True))
+            with self.assertRaises(FileNotFoundError):
+                shared_close(settings, Path("."), "rev", True)
+            for day in ["2027-01-01", "2027-01-02"]:
+                data["date"] = data["plan"]["date"] = day
+                self.assertIsNone(shared_close(settings, Path("."), "rev", True))
+
     def test_shared_day_replaces_only_temporary_window_including_rps(self):
         s = dict(traded=True, close=11, previous=10, high=12, low=9, open=10,
                  pct=10, volume=12500, amountYuan=134500)

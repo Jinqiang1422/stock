@@ -1,4 +1,4 @@
-const {deskPages,studioPage,leaveStudio}=(()=>{
+const {studioPage,leaveStudio}=(()=>{
 let deskSession;
 const studio=(op,params={})=>api('studio',{op,...params},['chat','ocr'].includes(op)?deskSession.signal:undefined);
 const deskStock=id=>lookup[id]?`<a class="link" href="#desk-report-${id}">${name(id)}</a>`:esc(id);
@@ -8,13 +8,13 @@ const dNote=text=>`<p class="d-note">${text}</p>`;
 const dMetrics=rows=>`<div class="d-metrics">${rows.map(([k,v])=>`<div><small>${k}</small><b>${v}</b></div>`).join('')}</div>`;
 const dPct=x=>Number.isFinite(x)?`<b class="${color(x)}">${pct(x)}</b>`:'—';
 const dError=(el,e)=>{el.textContent=e.message};
-async function studioPage({key,title,id,show}){
+async function studioPage({key,title,id}){
   deskSession=new AbortController();
-  $('#content').innerHTML=top(title,db.date)+'<div class="desk"><section id="deskBody" aria-live="polite">正在核对数据…</section></div>';
+  $('#content').innerHTML=top(title,db.date,key==='news'?'<a class="link" href="#sequoia-private_placement">定向增发 ↗</a>':'')+'<div class="desk"><section id="deskBody" aria-live="polite">正在核对数据…</section></div>';
   const el=$('#deskBody');
   if(!lookup[id]){el.innerHTML=dCard('股票不在当前快照中','<a class="link" href="#desk-'+key+'">重新选择股票</a>');return}
   if(!online){el.innerHTML=dCard('联网研究台',dNote('离线文件无法连接 Codex 和本机账本。请先运行「启动看板.cmd」，再打开当前页面。')+'<a class="link" href="http://127.0.0.1:5188/#desk-'+key+'-'+id+'">打开本机看板 →</a>');return}
-  try{await show(el,id,key)}catch(e){dError(el,e)}
+  try{await deskPages[key](el,id,key)}catch(e){dError(el,e)}
 }
 function dSymbol(root,id,key){
   root.innerHTML=`<form class="d-form"><input aria-label="研究股票" placeholder="名称或代码" value="${code(id)}" autocomplete="off" maxlength="18" required><button class="primary">查询</button>${[...new Set([...db.picks,...saved])].filter(v=>v!==id).slice(0,5).map(v=>`<a class="link" href="#desk-${key}-${v}">${name(v)}</a>`).join('')}</form>`;
@@ -76,7 +76,7 @@ async function deskReport(el,id){
   const snap={date:db.date,decisionId:db.decisionId,close:s.close,score:r.score,tag,growth:f?.growth,risks:no};
   store(opinionKey(id),[snap,...prev]);
   panel.innerHTML=dCard(`${name(id)} ${fullCode(id)} ${star(id)} · ${r.selected?'正式入选':'独立观察'}`,
-    `<div class="d-links"><a href="#desk-review-${id}">筛选过程</a><a href="#desk-chat-${id}">问股助手</a><a href="#desk-alerts-${id}">设置预警</a><button data-action="study" data-id="${id}">财报与公告</button>${monitorButton(id)}</div>`+
+    `<div class="d-links"><a href="#desk-review-${id}">筛选过程</a><a href="#desk-alerts-${id}">设置预警</a>${monitorButton(id)}</div>`+
     dNote(`${esc(s.sector||'行业待核验')} · ${esc(r.sectorRisk||'策略待核验')} · ${esc(r.mood)} · ${esc(r.policy||'')} · 财报 ${esc(f?.period||'缺失')} / 披露 ${esc(f?.disclosed||'—')}`)+
     dMetrics([['收盘',fix(s.close)],['近 5 日',dPct(t?.ch5)],['滚动 PE',numberText(s.pe)],['营收同比',dPct(f?.revenueGrowth)],['归母同比',dPct(f?.growth)],['ROE',numberText(f?.roe,'%')]])+reportPlan(id))+
     dCard('多空复核 · '+(yes.length&&no.length?'证据有分歧':no.length?'关注风险':'仍需核验'),`<div class="d-grid">${['支持依据','反向证据','待验证'].map((k,i)=>`<article><b>${k}</b>${texts[i].map(t=>`<p>${esc(t)}</p>`).join('')||'<p>暂无，不代表没有风险</p>'}</article>`).join('')}</div>`+
@@ -326,7 +326,7 @@ async function deskChat(el,id){
   el.innerHTML=`<div class="d-query"></div><div class="chat-layout">
     <aside class="surface d-card"><h2>${name(id)} ${fullCode(id)}</h2>
       <div class="chat-price">${numberText(lookup[id].close)} ${dPct(lookup[id].pct)} <small>收盘</small></div>
-      <div class="chat-tools"><a class="link" href="#desk-report-${id}">决策报告 ${ico('arrow',14)}</a><a class="link" href="#desk-news-${id}">事件情报 ${ico('arrow',14)}</a></div>
+      <div class="chat-tools"><a class="link" href="#desk-news-${id}">事件情报 ${ico('arrow',14)}</a></div>
     </aside>
     <section class="surface d-card chat-panel">
       ${privacy}
@@ -424,12 +424,12 @@ async function refreshDeskLog(){
 if(online)setInterval(refreshDeskLog,30000);
 const deskImport=createImporter({studio,dCard,dTable,dNote,dError,positionsApi,db,code,esc,name,store,notice,watchlist:()=>saved});
 const deskPages={
-  heat:['home','热点与情绪',deskHeat],news:['home','事件情报',deskNews],
-  world:['home','全球与 ETF',deskWorld],brief:['home','研究简报',deskRules],
-  review:['picks','入选复盘',deskReview],report:['picks','决策报告',deskReport],
-  growth:['picks','成长掘金',deskGrowth],history:['picks','信号与策略',deskHistory],
-  alerts:['watch','智能预警',deskRules],chat:['watch','问股助手',deskChat],
-  imports:['watch','批量导入',deskImport],risk:['holdings','组合风险与逻辑复核',deskRisk]
+  heat:deskHeat,news:deskNews,
+  world:deskWorld,brief:deskRules,
+  review:deskReview,report:deskReport,
+  growth:deskGrowth,history:deskHistory,
+  alerts:deskRules,chat:deskChat,
+  imports:deskImport,risk:deskRisk
 };
-return {deskPages,studioPage,leaveStudio:()=>deskSession?.abort()};
+return {studioPage,leaveStudio:()=>deskSession?.abort()};
 })();

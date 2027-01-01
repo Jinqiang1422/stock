@@ -12,7 +12,7 @@ const assert=require('node:assert/strict');
     const state={installed:true,providers:['tickflow','baostock','akshare','tushare'],
       labels:{turtle:'海龟突破',rps:'RPS 强势股',private_placement:'定向增发'},
       market:{day,source:'tickflow',covered:5100,names:{},groups:[{key:'turtle',codes:stocks},{key:'rps',codes:stocks.slice(0,3)}]},
-      notice:{day,group:{key:'private_placement',codes:[]}},
+      notice:{day:'2023-01-16',marketDay:'2023-01-16',group:{key:'private_placement',codes:[stocks[6]]}},
       config:{source:'tickflow',fallbacks:[],daily:true,notify:'off'}};
     await p.route('**/api/sequoia',async r=>{
       const cmd=r.request().postDataJSON();
@@ -20,9 +20,14 @@ const assert=require('node:assert/strict');
       if(cmd.op==='configure')state.config=cmd;
       await r.fulfill({json:state});
     });
+    await p.route('**/api/studio',r=>r.fulfill({status:503,json:{problem:'隔离外部请求'}}));
+    await p.goto(base+'/#desk-news');
+    await p.locator('a[href="#sequoia-private_placement"]').click();
+    await p.locator('#technical-detail [data-sx=private_placement][aria-pressed=true]').waitFor();
     await p.locator('#mainNav a[href="#picks"]').click();
-    await p.locator('#sectionNav a[href="#sequoia"]').click();
-    const rows=p.locator('#sxRows tbody tr');
+    await p.locator('#sectionNav a[href="#technical"]').click();
+    await p.locator('#technical-tools a[href="#sequoia"]').click();
+    const rows=p.locator('#technical-detail #sxRows tbody tr');
     await rows.first().waitFor();
     assert.equal(await rows.count(),40);
     await p.locator('#sxMore').click();
@@ -42,10 +47,29 @@ const assert=require('node:assert/strict');
       assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth),width);
     }
     await p.locator('[data-sx=private_placement]').click();
+    assert.equal(await rows.count(),1);
+    assert.equal(await rows.first().locator('td').nth(1).innerText(),'—');
+    assert.equal(await rows.first().locator('.sxTag').innerText(),'定向增发');
+    await p.locator('#sxFilter').fill('无此股票');
     await p.locator('#sxRows .empty').waitFor();
     await p.locator('#sxRun').click();
     await p.locator('#sxRun:disabled').waitFor();
     assert.match(await p.locator('#sxStatus').innerText(),/海龟突破/);
+    await p.locator('#technical-tools a[href="#stage"]').click();
+    await p.locator('#technical-detail #stageBoard').waitFor();
+    assert.equal(await p.locator('#sx').count(),0);
+    let hold;
+    const pending=new Promise(resolve=>{hold=resolve});
+    await p.route('**/api/sequoia',route=>{hold(route)});
+    const requested=p.waitForRequest('**/api/sequoia');
+    await p.locator('#technical-tools a[href="#sequoia"]').click();
+    await requested;
+    const delayed=await pending;
+    await p.locator('#technical-tools a[href="#technical"]').click();
+    await p.locator('#technical-detail').waitFor({state:'detached'});
+    await delayed.fulfill({json:state});
+    await p.locator('#techSearch').waitFor();
+    assert.equal(await p.locator('#sx').count(),0);
     assert.deepEqual(errors,[]);
     console.log('PASS Sequoia-X filters, pagination, settings, progress and five widths');
   }finally{await browser.close()}

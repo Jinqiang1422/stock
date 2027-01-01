@@ -3,6 +3,7 @@ import {existsSync} from 'node:fs';
 import {mkdir,mkdtemp,readFile,rm,stat,utimes} from 'node:fs/promises';
 import {createInterface} from 'node:readline';
 import {closeReadyAt,tradingDay} from './calendar.mjs';
+import {revision} from './snapshots.mjs';
 import {exclusive} from './local-lock.mjs';
 import {clock,pathTo} from './runtime.mjs';
 import {atomicWrite,readJson,saveJson} from './storage.mjs';
@@ -272,20 +273,23 @@ export function createAistock({market,positions,preview=false,dir=root,installed
         });
       }
     }
-    if(!['status','summary'].includes(input.op))return {status};
+    if(!['status','summary','technical'].includes(input.op))return {status};
     // Cross-checking a shortlist needs only public local snapshots, never the Python UI or the ledger.
     const local=input.op==='summary';
     if(local&&status.running)return null;
-    if(!cache||cache.key!==key(snapshot)||Date.now()-cache.at>60000){
+    const stampKey=await revision([published],true);
+    if(!cache||cache.key!==key(snapshot)||cache.stampKey!==stampKey||cache.legacy&&Date.now()-cache.at>60000){
       const value=readStage(snapshot).catch(error=>{
         if(cache?.value===value)cache=null;
         throw error;
       });
-      cache={key:key(snapshot),at:Date.now(),value};
+      cache={key:key(snapshot),stampKey,legacy:!existsSync(published),at:Date.now(),value};
     }
     const info=await cache.value;
     const current=key(snapshot)===key(market())&&matches(snapshot,info);
     if(local)return !status.running&&current?info:null;
+    if(input.op==='technical')return {installed:true,canRun,status:{...status},date:info?.asOf,
+      data:!status.running&&current?info:null};
     if(!info)return {installed:true,status,canRun};
     const {members,failed=[],...data}=info;
     const issues=new Set([...failed,...status.failed]);

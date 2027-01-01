@@ -1,54 +1,76 @@
-const {pages,deskRoute,deskOptions,deskLinks,openResearchMenu,selectPage,distribution,homeOverview,breadthPanel}=(()=>{
+const {openResearchMenu,selectPage,distribution,homeOverview,breadthPanel}=(()=>{
 const sections=[
-  ['home','今日',{home:'概览',pulse:'市场与行业',flow:'主力资金'}],
-  ['picks','选股',{picks:'每日精选','strong-start':'强势启动',ai:'AI 选股',sequoia:'形态扫描',serenity:'X 观察',stage:'阶段跟踪',test:'策略回测'}],
-  ['watch','自选',{watch:'自选股',lab:'个股投研',radar:'自动盯盘'}],
-  ['holdings','持仓',{holdings:'持仓'}]
+  ['home','今日',[
+    ['概览',{home:'概览'}],
+    ['市场观察',{pulse:'市场与行业','desk-heat':'热点与情绪','desk-world':'全球与 ETF'}],
+    ['主力资金',{flow:'主力资金'}],
+    ['资讯简报',{'desk-news':'事件情报','desk-brief':'研究简报'}]
+  ]],
+  ['picks','选股',[
+    ['每日精选',{picks:'交易计划','desk-review':'入选复盘'}],
+    ['技术选股',{technical:'技术选股'}],
+    ['条件选股',{ai:'AI 选股','desk-growth':'成长掘金'}],
+    ['X 观察',{serenity:'X 观察'}],
+    ['策略复盘',{test:'策略回测','desk-history':'信号与策略'}]
+  ]],
+  ['watch','自选',[
+    ['自选管理',{watch:'自选股','desk-imports':'批量导入'}],
+    ['个股投研',{lab:'财报与公告','desk-report':'决策报告','desk-chat':'问股助手'}],
+    ['盯盘预警',{radar:'自动盯盘','desk-alerts':'智能预警'}]
+  ]],
+  ['holdings','持仓',[
+    ['我的持仓',{holdings:'我的持仓'}],
+    ['组合风险',{'desk-risk':'组合风险与逻辑复核'}]
+  ]]
 ];
-const pages=Object.assign({},...sections.map(s=>s[2]));
-function deskRoute(request){
-  const [,key,symbol]=/^desk-([a-z]+)(?:-((?:sh|sz|bj)\d{6}))?$/.exec(request)||[];
-  if(!Object.hasOwn(deskPages,key))return null;
-  const [parent,title,show]=deskPages[key];
-  const id=symbol??db.picks[0]??[...saved][0]??db.stocks[0]?.id;
-  return {key,parent,title,show,id};
+const routes=new Map();
+for(const section of sections)for(const group of section[2]){
+  for(const [page,title] of Object.entries(group[1]))routes.set(page,{section,group,title});
 }
-function deskOptions(parent,{key,id}={}){
-  return Object.entries(deskPages).filter(([,page])=>page[0]===parent)
-    .map(([k,[,label]])=>`<a href="#desk-${k}${lookup[id]?'-'+id:''}" ${k===key?'aria-current="page"':''}>${label}</a>`).join('');
+function currentPage(){
+  const request=location.hash.slice(1)||new URLSearchParams(location.search).get('view');
+  const [,key,symbol]=/^(desk-[a-z]+|lab|radar|technical)-((?:sh|sz|bj)\d{6})$/.exec(request)||[];
+  const target=key??request;
+  const page=activeTechnicalTool()?'technical':target==='positions'?'holdings':routes.has(target)?target:'home';
+  let id=symbol;
+  if(page==='picks')id=selected;
+  if(page==='lab')id??=studySymbol();
+  if(page.startsWith('desk-'))id??=db.picks[0]??[...saved][0]??db.stocks[0]?.id;
+  return {page,id,...routes.get(page)};
 }
-function deskLinks(parent){
-  const links=deskOptions(parent,{id:parent==='picks'?selected:undefined});
-  return `<div class="d-links d-shortcuts">${links}${parent==='holdings'?'<a href="#desk-imports">批量导入</a>':''}</div>`;
+function link(page,label,active,id){
+  const scoped=id&&(page.startsWith('desk-')||page==='lab'||page==='radar');
+  return `<a href="#${page}${scoped?'-'+id:''}"${active?' aria-current="page"':''}>${label}</a>`;
 }
 function openResearchMenu(){
-  const current=deskRoute(location.hash.slice(1))??{id:view==='picks'?selected:location.hash==='#lab'?studySymbol():undefined};
-  const stock=lookup[current.id];
-  dialog('全部研究工具',`<div class="desk-directory">${stock?'<p>当前股票 · '+name(stock.id)+' '+code(stock.id)+'</p>':''}
-    ${sections.map(([parent,label])=>`<section><h3>${label}</h3>${deskOptions(parent,current)}</section>`).join('')}</div>`);
+  const {page,id}=currentPage(),stock=lookup[id];
+  const directory=sections.map(section=>{
+    const links=[];
+    for(const [key,route] of routes){
+      if(route.section===section&&key.startsWith('desk-'))links.push(link(key,route.title,page===key,id));
+    }
+    return `<section><h3>${section[1]}</h3>${links.join('')}</section>`;
+  });
+  dialog('全部研究工具',`<div class="desk-directory">${stock?'<p>当前股票 · '+name(id)+' '+code(id)+'</p>':''}${directory.join('')}</div>`);
   $('.desk-directory').onclick=e=>{if(e.target.closest('a'))$('#modal').close()};
 }
-function selectPage(requested,desk){
-  const key=requested==='positions'?'holdings':Object.hasOwn(pages,requested)?requested:'home';
-  const [parent,title,tabs]=sections.find(s=>Object.hasOwn(s[2],key));
+function selectPage(){
+  const {page,id,section:[parent,label,groups],group,title}=currentPage();
   const nav=$('#mainNav');
-  if(!nav.childElementCount)nav.innerHTML=sections.map(([id,label])=>`<a href="#${id}">${label}</a>`).join('');
+  if(!nav.childElementCount)nav.innerHTML=sections.map(([key,text])=>link(key,text,false)).join('');
   for(const a of nav.children){
     const active=a.hash==='#'+parent;
     a.classList.toggle('active',active);
     if(active)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');
   }
-  document.title='知势 · '+(desk?.title??(key===parent?title:pages[key]));
-  const sub=$('#sectionNav');
-  if(desk){
-    sub.hidden=false;
-    sub.innerHTML=`<div role="navigation" aria-label="${title}研究工具">${deskOptions(parent,desk)}</div>`;
-    return key;
-  }
-  sub.hidden=Object.keys(tabs).length<2;
-  sub.innerHTML=sub.hidden?'':`<div role="navigation" aria-label="${title}工具">${Object.entries(tabs).map(([id,label])=>
-    `<a href="#${id}" ${id===key?'aria-current="page"':''}>${label}</a>`).join('')}</div>`;
-  return key;
+  document.title='知势 · '+(page===parent?label:title);
+  $('#sectionNav').innerHTML=`<div role="navigation" aria-label="${label}工具">${groups.map(g=>
+    link(Object.keys(g[1])[0],g[0],g===group,id)).join('')}</div>`;
+  const views=Object.entries(group[1]),modes=$('#viewNav');
+  modes.hidden=views.length===1;
+  modes.setAttribute('aria-label',group[0]+'视图');
+  modes.innerHTML=modes.hidden?'':views.map(([key,text])=>link(key,text,key===page,id)).join('');
+  return {page,id,title};
 }
 function distribution(stocks){
   const bins=Array(9).fill(0);
@@ -94,5 +116,36 @@ function breadthPanel(){
         ${bins.map((v,i)=>`<div role="listitem" style="--level:${100*v/max}%" class="${color(i-4)}" title="${ticks[i]}${i===4?'':'%'} · ${v} 只"><strong>${v}</strong><i style="height:${100*v/max}%"></i><small>${ticks[i]}</small></div>`).join('')}
       </div>`:'<p class="muted">本期缺少有效成交数据。</p>'}`;
 }
-return {pages,deskRoute,deskOptions,deskLinks,openResearchMenu,selectPage,distribution,homeOverview,breadthPanel};
+return {openResearchMenu,selectPage,distribution,homeOverview,breadthPanel};
 })();
+
+const technicalTools=new Map([
+  ['strong-start',['强势启动',strongStartPage]],
+  ['sequoia',['形态扫描',sequoiaPage]],
+  ['stage',['阶段跟踪',stagePage]]
+]);
+const technicalLinks=new Map([
+  ['stage-sector',['stage','sector']],
+  ['stage-radar',['stage','radar']],
+  ['sequoia-private_placement',['sequoia','private_placement']]
+]);
+let detailController;
+function technicalRoute(){
+  const key=location.hash.slice(1)||new URLSearchParams(location.search).get('view');
+  return technicalLinks.get(key)??(technicalTools.has(key)?[key]:[]);
+}
+function activeTechnicalTool(){return technicalRoute()[0]}
+function mountTechnicalTools(){
+  detailController?.abort();
+  const el=$('#technical-tools'),[tool,tab]=technicalRoute();
+  const links=[...technicalTools].map(([key,[label]])=>
+    `<a href="#${key}" class="link"${key===tool?' aria-current="true"':''}>${label}</a>`).join('');
+  el.innerHTML=`<div class="line technical-links">
+    <span class="muted">原始明细</span>${links}
+    ${tool?'<a href="#technical" class="link">收起明细 ↑</a>':''}</div>${tool?'<section id="technical-detail"></section>':''}`;
+  if(!tool)return;
+  detailController=new AbortController();
+  const [label,open]=technicalTools.get(tool);
+  $('#technical-detail').setAttribute('aria-label',label);
+  open(detailController.signal,tab);
+}

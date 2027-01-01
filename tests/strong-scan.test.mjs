@@ -124,3 +124,16 @@ test('an older known adjustment rebases moving averages without changing the rec
   assert.equal(result.rows[0].startRatio,2.5);
   assert.ok(Math.abs(result.rows[0].ma20-expected)<1e-8);
 });
+
+test('启动扫描优先共享已核验的快照原始日线，成交单位不符时重新取数',async()=>{
+  const data=snapshot(),stock=data.stocks[0];
+  let loads=0;
+  const run=()=>scanStrongStart(data,{load:(...args)=>{loads++;return load(...args)}});
+  data.history={[stock.id]:await load(stock,data.date)};
+  const direct=await run();
+  assert.equal(loads,0);
+  assert.equal(direct.result.rows.length,1);
+  data.history[stock.id].at(-1)[5]*=100;
+  assert.deepEqual((await run()).result.rows,direct.result.rows);
+  assert.equal(loads,1);
+});

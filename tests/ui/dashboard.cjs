@@ -20,7 +20,7 @@ const screenshots=resolve(root,'data/screenshots');
     assert.equal(await p.locator('.policy-panel li a').count(),policy.events.length+policy.pending.length);
     await p.locator('.policy-panel summary').click();
   }
-  await p.click('#mainNav a[href="#picks"]');await p.locator('.decision').waitFor();
+  await p.click('#mainNav a[href="#picks"]');await p.locator('.pick-summary .decision').waitFor();
   const count=await p.locator('.card-hit:visible').count();
   assert.ok(count<=3);
   if(count){
@@ -29,7 +29,7 @@ const screenshots=resolve(root,'data/screenshots');
   await p.locator('[data-action="period"]').last().click();await p.locator('.plot svg').waitFor();
   await p.locator('.expand').click();await p.locator('dialog .plot svg').waitFor();await p.keyboard.press('Escape');
   await p.locator('[data-action="score"]').click();assert.equal(await p.locator('.factor').count(),6);await p.keyboard.press('Escape');
-  await p.locator('.recap').click();await p.locator('tbody tr').first().waitFor();
+  await p.locator('.recap').click();await p.waitForURL('**/#test');
   }else{
     await p.locator('.plan-empty').waitFor();
     await p.locator('.plan-empty a').click();
@@ -141,7 +141,7 @@ const screenshots=resolve(root,'data/screenshots');
   await p.locator('.card-hit').click();
   await p.locator('.plot svg').waitFor();
   await p.locator('#studyEvidence a[href="#flow"]').waitFor();
-  assert.equal(await p.locator('#studyEvidence a').count(),4);
+  assert.equal(await p.locator('#studyEvidence a').count(),5);
   assert.equal(await p.locator('#dailyCompare').count(),1);
   await p.click('[data-action="score"]');
   assert.equal(await p.locator('.factor').count(),6);

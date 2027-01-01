@@ -1,14 +1,8 @@
-const {strongStartPage,leaveStrongStart}=(()=>{
+const {strongStartPage,technicalStartLabel,strongRatio}=(()=>{
 const stages={S1:'放量启动',S2:'趋势确认',S3:'缩量回调',S4:'止跌/突破候选',S5:'趋势跟踪',S6:'破MA5预警',S7:'破MA10退出'};
 const stageLabel=r=>`${r.stage} ${stages[r.stage]}`;
 const ratio=n=>n>2&&n<2.0005?'&gt;2.000 倍':Number.isFinite(n)?fix(n,3)+' 倍':'—';
 const order=['S4','S6','S7','S3','S2','S1','S5'];
-let controller,timer;
-function leaveStrongStart(){
-  clearTimeout(timer);
-  controller?.abort();
-  controller=null;
-}
 function summary({funnel:f,since,previousDate,gapDays,missing}){
   const metrics=[['股票池',f.universe],['涨幅达标',f.gain],['换手达标',f.turn],['日线核验',f.verified],['量价通过',f.starts]];
   return `${metricList(metrics.map(([k,n])=>[k,Number.isFinite(n)?n:'—']))}
@@ -42,10 +36,10 @@ function detail(r,date){
     <p>首段为单股目标仓位的 60%，后续突破再评估其余 40%。跌破 MA5 减半，跌破 MA10 退出。</p>
     ${lookup[r.id]?`<button class="link" data-action="study" data-id="${esc(r.id)}">个股投研 ${ico('arrow',14)}</button>`:''}</div>`);
 }
-function strongStartPage(){
-  $('#content').innerHTML=`<div class="heading"><div class="line"><h1>强势启动</h1><span class="date">独立日线研究</span></div><button id="strongRun" class="primary" disabled>手动扫描</button></div>
-    <div id="strongStart" class="stage-board"><section class="surface stage-intro">
-      <div class="stage-line"><h2>${esc(db.date)} 收盘</h2><span id="strongStatus" role="status">正在读取扫描状态…</span></div>
+function strongStartPage(signal){
+  $('#technical-detail').innerHTML=`<div id="strongStart" class="stage-board"><section class="surface stage-intro">
+      <div class="stage-line"><h2>${esc(db.date)} 收盘</h2><span id="strongStatus" role="status">正在读取扫描状态…</span>
+      <button id="strongRun" class="primary" disabled>手动扫描</button></div>
       <p class="stage-alert" id="strongProblem" role="alert" hidden></p>
       <div id="strongSummary"></div>
       <details class="ss-rules"><summary>筛选与跟踪规则<span id="strongVersion"></span> · 不改变正式策略</summary>
@@ -69,8 +63,8 @@ function strongStartPage(){
     status.innerHTML='离线页不含跟踪结果。双击「启动看板.cmd」后，<a class="blue" href="http://127.0.0.1:5188/#strong-start">打开本机看板 →</a>';
     return;
   }
-  controller=new AbortController();
-  const {signal}=controller;
+  let timer,running=false;
+  signal.addEventListener('abort',()=>clearTimeout(timer),{once:true});
   const search=$('#strongSearch'),tabs=all('[data-strong-stage]'),rows=$('#strongRows'),more=$('#strongMore');
   let result,active='all',limit=40,pending=false;
   function show(){
@@ -106,6 +100,8 @@ function strongStartPage(){
       const data=await api('strong-start',{op},signal);
       if(signal.aborted)return;
       if(data.result&&data.result.date!==db.date)throw Error('扫描结果与收盘日期不符，请刷新页面。');
+      if(op==='scan'||running!==data.running)void refreshTechnical();
+      running=data.running;
       if(!data.running||!result){
         result=data.result;
         $('#strongSummary').innerHTML=result?summary(result):'';
@@ -132,7 +128,8 @@ function strongStartPage(){
     }finally{pending=false}
   }
   document.addEventListener('visibilitychange',()=>{clearTimeout(timer);if(!document.hidden)void request()},{signal});
+  $('#technical-detail').addEventListener('technical-update',()=>{if(!running)void request()},{signal});
   void request();
 }
-return {strongStartPage,leaveStrongStart};
+return {strongStartPage,technicalStartLabel:code=>stages[code],strongRatio:ratio};
 })();

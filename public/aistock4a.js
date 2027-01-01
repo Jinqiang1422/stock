@@ -1,8 +1,6 @@
 const {stagePage}=(()=>{
-let stageTab='buy',stageTimer,stageQuery='';
-async function stagePage(){
-  clearTimeout(stageTimer);
-  $('#content').innerHTML=top('阶段跟踪','AIStock4A')+'<div id="stageBoard" aria-live="polite" class="stage-board"></div>';
+async function stagePage(signal,initialTab){
+  $('#technical-detail').innerHTML='<div id="stageBoard" aria-live="polite" class="stage-board"></div>';
   const board=$('#stageBoard');
   const message=t=>board.innerHTML=`<div class="surface lab-note">${esc(t)}</div>`;
   if(!online)return message('请启动本机看板读取阶段跟踪。离线页不保存个人匹配结果。');
@@ -12,18 +10,24 @@ async function stagePage(){
   const flow=v=>Number.isFinite(v)?`<span class="${color(v)}">${fix(v/1e8)}</span>`:'—';
   const stock=r=>lookup[r.code]?learnButton(r.code)+liveTag(r.code):txt(r.name||r.code);
   const badge=s=>s?`<b class="stage-tag stage-${Number(s[1])}">${esc(s)}</b>`:'—';
+  let stageTab=Object.hasOwn(tabs,initialTab)?initialTab:'buy',stageQuery='',timer,running=false;
   let data,personal,seq=0;
+  const shortTerm=['dragon','first'];
+  const tabButton=key=>`<button data-stage="${key}" aria-pressed="${key===stageTab}">${tabs[key]}</button>`;
+  signal.addEventListener('abort',()=>clearTimeout(timer),{once:true});
   async function update(refresh=false){
     const token=++seq;
-    clearTimeout(stageTimer);
+    clearTimeout(timer);
     try{
-      if(refresh)await api('aistock4a',{op:'refresh'});
+      if(refresh)await api('aistock4a',{op:'refresh'},signal);
       const mine=stageTab==='personal';
-      const r=await api('aistock4a',{op:'status',personal:mine,watch:mine?[...saved]:[]});
-      if(!board.isConnected||token!==seq)return;
+      const r=await api('aistock4a',{op:'status',personal:mine,watch:mine?[...saved]:[]},signal);
+      if(signal.aborted||token!==seq)return;
       if(!r.installed)return message('未安装 AIStock4A，请使用 Python 3.11+ 运行 scripts/setup-aistock4a.py。');
       ({data,personal}=r);
       const {status,canRun}=r;
+      if(refresh||running!==status.running)void refreshTechnical();
+      running=status.running;
       const action=status.running?`<span class="blue">更新中 · ${txt(status.step)}</span>`:
         `<button class="primary" id="stageRun" ${canRun?'':'disabled'}>更新盘后数据</button>`;
       const stale=data&&data.asOf!==db.date;
@@ -38,14 +42,16 @@ async function stagePage(){
         status.failed.length&&'未完成 · '+status.failed.join('、'),
       ].filter(Boolean);
       board.innerHTML=`<section class="surface stage-intro">
-        <div class="stage-line"><h2>${data?txt(data.asOf)+' 收盘':'等待首次更新'}</h2>
+        <div class="stage-line"><h2>${data?txt(data.asOf)+' 收盘':'等待首次更新'} · AIStock4A</h2>
         ${action}</div>
         <p>${data?`个股阶段覆盖 ${data.universe} 只 · 成分股快照 ${data.covered}/${data.total} 个行业。`:''}独立研究信号，不改变每日精选。${canRun?'':'交易日 15:10 后取得当日收盘数据可更新。'}</p>
         ${alerts.map(a=>`<p class="stage-alert">${esc(a)}</p>`).join('')}
         ${data?`<div class="stage-indices">${data.indices.map(i=>`<div>${txt(i.name)} ${badge(i.asOf===data.asOf?i.sub:null)}<small>${i.asOf!==data.asOf?txt(i.asOf):'年线偏离 '+numberText(i.dev250,'%')}</small></div>`).join('')}</div>`:''}
       </section>
       <section class="surface stage-results" ${!data||stale?'hidden':''}>
-        <div class="stage-tabs">${Object.entries(tabs).map(([key,label])=>`<button data-stage="${key}" aria-pressed="${key===stageTab}">${label}</button>`).join('')}</div>
+        <div class="stage-tabs">${Object.keys(tabs).filter(k=>!shortTerm.includes(k)).map(tabButton).join('')}
+          <details ${shortTerm.includes(stageTab)?'open':''}><summary class="link">短线研究 ${ico('down',14)}</summary>${shortTerm.map(tabButton).join('')}</details>
+        </div>
         <div class="stage-line"><input id="stageSearch" type="search" placeholder="筛选名称、代码或行业" aria-label="筛选当前列表" value="${esc(stageQuery)}"><span id="stageCount"></span></div>
         <div id="stageTable"></div>
       </section>
@@ -55,19 +61,28 @@ async function stagePage(){
         <p>知势按同日收盘价匹配上游行业成分股。上游优先取腾讯前复权日线，可能回退至新浪未复权日线，除权前后需核实。资金雷达展示重叠区间净额，无法证明机构身份或逐日连续流入。</p>
       </details>`;
       if($('#stageRun'))$('#stageRun').onclick=e=>{e.currentTarget.disabled=true;update(true)};
-      board.querySelectorAll('[data-stage]').forEach(b=>b.onclick=()=>{
-        stageTab=b.dataset.stage;stageQuery='';update();
+      const buttons=board.querySelectorAll('[data-stage]');
+      buttons.forEach(button=>button.onclick=()=>{
+        stageTab=button.dataset.stage;
+        stageQuery=$('#stageSearch').value='';
+        buttons.forEach(b=>b.setAttribute('aria-pressed',String(b===button)));
+        if(stageTab==='personal'){
+          $('#stageTable').textContent='正在核对持仓与自选…';
+          $('#stageCount').textContent='';
+          personal=null;
+          void update();
+        }else table();
       });
       if(data&&!stale){
         $('#stageSearch').oninput=e=>{stageQuery=e.target.value;table()};
         table();
       }
-      if(status.running)stageTimer=setTimeout(()=>{if(board.isConnected)update()},5000);
+      if(status.running)timer=setTimeout(()=>update(),5000);
     }catch(e){
-      if(token!==seq||!board.isConnected)return;
+      if(token!==seq||signal.aborted)return;
       message(e.message);
       board.insertAdjacentHTML('beforeend','<button class="link" id="stageRetry">重新读取</button>');
-      $('#stageRetry').onclick=stagePage;
+      $('#stageRetry').onclick=()=>update();
     }
   }
   function table(){
@@ -90,7 +105,7 @@ async function stagePage(){
         r.sub?badge(r.sub):'未覆盖',num(r.close),num(r.ma250),rel(r.rs60),r.unverified?'待核验':r.sig==='buy'?'突破':r.sig==='sell'?'破位':'—',txt(r.sig_date),r.sig&&!r.unverified?num(r.pivot):'—',r.sig==='buy'&&!r.unverified?num(r.stop):'—'];
     }else if(tab==='sector'){
       rows=[...d.sectors].sort((a,b)=>b.asOf.localeCompare(a.asOf)||(b.rs60??-Infinity)-(a.rs60??-Infinity));
-      info='按行业指数实际末日和相对强弱排列。点击行业查看成分股，个股数据日期可与行业指数不同。';
+      info='按行业指数日期和相对强弱排列。个股数据日期可与行业指数不同。';
       cols=['行业','指数日期','阶段','RS60','年线偏离','5 周斜率','最近切换','原阶段'];
       values=r=>[txt(r.name),txt(r.asOf),badge(r.sub),rel(r.rs60),numberText(r.dev250,'%'),numberText(r.slope_5w,'%'),txt(r.changed),txt(r.changed_from)];
     }else if(tab==='radar'){
@@ -134,6 +149,7 @@ async function stagePage(){
       <p>${r.status==='false_break'?'突破后三个交易日内曾跌回关键点下方。':'信号可能失效，请核实后续走势。'}</p>
       </div>`);
   };
+  $('#technical-detail').addEventListener('technical-update',()=>{if(!running)void update()},{signal});
   await update();
 }
 return {stagePage};

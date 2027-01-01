@@ -60,14 +60,16 @@ def observe(cls):
         logger.removeHandler(issues)
 
 
-def shared_close(settings, root, revision=None):
+def shared_close(settings, root, revision=None, close_only=False):
     """Use the same completed session as the dashboard. TickFlow supplies history only."""
     if settings.data_provider != "tickflow":
         return None
     data = active_close(root, revision)
     day = data["date"]
     now = shanghai_now()
-    if (not data.get("unified") or day != now.date().isoformat() or now.time() < A_SHARE_CLOSE
+    today = now.date().isoformat()
+    if (not data.get("unified") or day > today or (day == today and now.time() < A_SHARE_CLOSE)
+            or (day < today and not (revision and close_only))
             or data["plan"]["date"] != day or len(data["stocks"]) < 4000):
         return None
 
@@ -253,6 +255,7 @@ def main():
     parser.add_argument("--cards", action="store_true")
     parser.add_argument("--last-day", type=date.fromisoformat)
     parser.add_argument("--revision")
+    parser.add_argument("--close-only", action="store_true")
     args = parser.parse_args()
     load_dotenv(".env")
     if "tushare" in (args.source, *args.fallbacks) and not os.getenv("TUSHARE_TOKEN", "").strip():
@@ -273,13 +276,16 @@ def main():
     root = Path(__file__).resolve().parents[1] / "data"
     check = (lambda: active_close(root, args.revision)) if args.revision else None
     try:
-        engine = shared_close(settings, root, args.revision)
+        engine = shared_close(settings, root, args.revision, args.close_only)
     except ChangedClose:
         emit(problem="收盘版本已变化，请重新扫描")
         return 1
     except (ProviderError, OSError, sqlite3.Error, ValueError, KeyError, IndexError, TypeError):
         engine = None
     problem = ""
+    if not engine and args.close_only:
+        emit(problem="同版收盘快照或历史行情未通过核验，请在形态明细中检查行情源与历史覆盖")
+        return 1
     if not engine:
         engine, problem = select_market(settings, None if args.cards else args.last_day)
     groups = []
@@ -296,7 +302,8 @@ def main():
                 # The upstream RPS connection's transaction context does not close
                 # the handle. Release its reference cycle before Windows unlinks it.
                 gc.collect()
-    groups.append(run_strategy(PrivatePlacementStrategy, engine, settings, args.cards, check))
+    if not args.close_only:
+        groups.append(run_strategy(PrivatePlacementStrategy, engine, settings, args.cards, check))
     names = {}
     if engine:
         for code in {c for group in groups for c in group["codes"]}:

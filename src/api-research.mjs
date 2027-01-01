@@ -4,7 +4,7 @@ import {createBriefs} from './briefs.mjs';
 import {createSequoia} from './sequoia.mjs';
 import {readSerenity} from './serenity.mjs';
 import {aiScreen} from './ai-screen.mjs';
-import {evidence} from './evidence.mjs';
+import {technicalService} from './technical-service.mjs';
 import {createAistock} from './aistock4a.mjs';
 import {research,financialRevision} from './research.mjs';
 import {createStrongScan} from './strong-scan.mjs';
@@ -39,16 +39,19 @@ export async function researchApi({post,preview,market,notify,storage,monitor,fl
     }
     catch{return send({problem:'监控记录暂时无法读取，请稍后重试。'},503)}
   });
+  const strongScan=createStrongScan({market,preview});
+  const technical=technicalService({market,strongScan,sequoia,aistock,flow,preview});
+  post('technical',async({snapshot,input,send})=>{
+    if(![undefined,'status','refresh'].includes(input.op))return send({},400);
+    if(preview&&input.op==='refresh')return send({problem:'预览模式只读。'},403);
+    const result=await technical(snapshot,{op:input.op});
+    return result?send(result):send(stale,409);
+  },{versioned:true});
   post('evidence',async({snapshot,stocks,input,send})=>{
     if(!Array.isArray(input.ids)||!input.ids.length||input.ids.length>60||
        input.ids.some(id=>!stocks.has(id)))return send({},400);
-    const [stage,sx]=await Promise.all([
-      aistock({op:'summary'}).catch(()=>null),
-      sequoia?.request({op:'status'}).catch(()=>null)
-    ]);
-    if(snapshot!==market())return send(stale,409);
-    return send({...evidence(snapshot.date,new Set(input.ids),{stage,sx,updated:snapshot.updated,revision:snapshot.revision,flow:flow?.status()}),
-      revision:snapshot.revision,decisionId:snapshot.decisionId});
+    const result=await technical(snapshot,{ids:input.ids});
+    return result?send(result):send(stale,409);
   },{versioned:true});
   post('aistock4a',async({snapshot,input,send})=>{
     if(!['status','refresh'].includes(input?.op))return send({},400);
@@ -63,7 +66,6 @@ export async function researchApi({post,preview,market,notify,storage,monitor,fl
     try{return send(await sequoia.request(input))}
     catch(e){return send({problem:e.code?'本机设置保存失败':e.message},400)}
   });
-  const strongScan=createStrongScan({market,preview});
   post('strong-start',async({snapshot,input,send})=>{
     if(!['status','scan'].includes(input.op))return send({},400);
     try{

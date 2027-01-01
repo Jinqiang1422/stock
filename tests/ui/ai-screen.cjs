@@ -27,7 +27,7 @@ const base='http://127.0.0.1:'+(process.env.PORT||5188);
     if(count){
       const card=page.locator('.ai-stock').first();
       await card.locator('.evidence a[href="#flow"]').waitFor();
-      assert.equal(await page.locator('.ai-stock .evidence a').count(),count*4);
+      assert.equal(await page.locator('.ai-stock .evidence a').count(),count*5);
       await card.locator('summary').click();
       assert.equal(await card.locator('.ai-factor').count(),9);
       await card.locator('.star').click();
@@ -52,6 +52,14 @@ const base='http://127.0.0.1:'+(process.env.PORT||5188);
       await page.goBack();await page.locator('.ai-list').waitFor();
     }
     await page.click('#mainNav a[href="#watch"]');await page.waitForURL('**/#watch');
+    if(count){
+      const link=page.locator('[data-watch] a[data-evidence]').first();
+      await link.filter({hasText:/收盘 · 启动 .*阶段 .*形态/}).waitFor();
+      const id=await link.getAttribute('data-evidence');
+      await link.click();
+      await page.waitForURL('**/#technical-'+id);
+      assert.equal(await page.inputValue('#techSearch'),id.slice(2));
+    }
     await page.route('**/api/ai-screen',r=>r.fulfill({status:503,json:{problem:'需要补齐历史'}}),{times:1});
     await visit('select','ai');await page.locator('#aiFill').waitFor();
     await page.click('#aiRetry');await page.locator('.ai-list').waitFor();

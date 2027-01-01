@@ -28,7 +28,7 @@ export function parseQuotes(body, snapshot=false){
     const v=m[2].split('~'),raw=v[30],price=Number(v[3]);
     if(v[2]!==m[1].slice(2)||!/^\d{14}$/.test(raw))continue;
     // Auction order books may not have a trade yet. They must never reach live stop checks.
-    const auction=snapshot&&raw.slice(8,12)>='0920'&&raw.slice(8,12)<'0925';
+    const auction=snapshot&&raw.slice(8,12)>='0919'&&raw.slice(8,12)<'0925';
     const index=snapshot&&['sh000300','sh000001','sz399001','sz399006'].includes(m[1]);
     if(!auction&&(!Number.isFinite(price)||price<=0))continue;
     if(!auction&&!index&&(!(Number(v[6])>0)||Math.abs(price*100-Math.round(price*100))>1e-6))continue;

@@ -28,7 +28,7 @@ export async function localTest(date){
   return test?.end<=date&&[2,3,4].includes(test.version)?test:null;
 }
 
-const scripts=['pulse','flow','sequoia','serenity','ai-screen','strong-start','aistock4a','navigation','app','positions','research','imports','studio','live'];
+const scripts=['pulse','flow','sequoia','serenity','ai-screen','strong-start','aistock4a','technical','navigation','app','positions','research','imports','studio','live'];
 const assets=['index.html','style.css',...scripts.map(s=>s+'.js')].map(f=>'public/'+f);
 const sources=assets.map(pathTo);
 const json=value=>JSON.stringify(value).replaceAll('<','\\u003c');

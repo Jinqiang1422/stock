@@ -35,7 +35,7 @@ function pulseHealth(h){
 let psSelected='',psExpanded=false;
 function pulsePage(){
   const p=db.pulse;
-  $('#content').innerHTML=top('市场观察',db.date)+`<div class="ps-page"><div class="ps-intro">
+  $('#content').innerHTML=top('市场观察',db.date,'<a class="link" href="#stage-sector">行业阶段 ↗</a>')+`<div class="ps-page"><div class="ps-intro">
       <div><b>连续 ${p.history} 日 · ${p.total??'—'} 只股票</b><span>${p.history<22?'行业排名需 10 日。':'仅供复盘，不改变精选和仓位。'}</span></div>
       ${p.history<22&&online?'<button class="link" id="psFill">补齐历史截面</button>':''}</div>
     <div><section class="surface"><h2>市场情绪</h2>${pulseMood(p)}</section></div>

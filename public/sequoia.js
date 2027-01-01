@@ -8,22 +8,24 @@ const sxRules={
   rps:'120 日涨幅排名处于市场前 10%，且收盘不低于 120 日最高价的 90%。',
   private_placement:'按发行日期筛选近 7 天的定向增发，最新在前。数据来自 AkShare，独立于行情扫描。'
 };
-function sequoiaPage(){
-  $('#stale').innerHTML='';
-  $('#content').innerHTML=`<div class="heading"><div class="line"><h1>形态扫描</h1><span class="date">Sequoia-X</span></div><a class="link" href="#picks">返回每日精选</a></div>
-    <div id="sx"><div role="status">${online?'正在读取扫描结果…':'离线页不执行扫描。请启动本机看板。'}</div></div>`;
+function sequoiaPage(signal,initialTab){
+  $('#technical-detail').innerHTML=`<div id="sx"><div role="status">${online?'正在读取扫描结果…':'离线页不执行扫描。请启动本机看板。'}</div></div>`;
   if(!online)return;
   const root=$('#sx');
-  let active='all',state,filter='',size=40,timer;
+  let active=initialTab||'all',state,filter='',size=40,timer,seq=0;
+  signal.addEventListener('abort',()=>clearTimeout(timer),{once:true});
   const opNames={repair:'修复 Python 运行环境',scan:'同步并校验行情',validate:'校验最近收盘日',prepare:'准备 121 日行情',sync:'同步日线',backfill:'回填历史'};
   const providerName={tickflow:'TickFlow',baostock:'BaoStock',akshare:'AkShare',tushare:'Tushare Pro'};
   const options=(value,optional=false)=>(optional?'<option value="">无</option>':'')+state.providers.map(k=>`<option value="${k}" ${k===value?'selected':''}>${providerName[k]}</option>`).join('');
   async function request(op='status',extra={}){
+    const token=++seq;
     clearTimeout(timer);
     try{
-      const data=await api('sequoia',{op,...extra});
-      if(!root.isConnected)return;
-      const repaint=!state||op!=='status'||!!state.busy!==!!data.busy||state.last?.when!==data.last?.when||
+      const data=await api('sequoia',{op,...extra},signal);
+      if(signal.aborted||token!==seq)return;
+      const changed=state&&(!!state.busy!==!!data.busy||state.last?.when!==data.last?.when);
+      if(op==='scan'||changed)void refreshTechnical();
+      const repaint=!state||op!=='status'||changed||
         data.installed!==state.installed||JSON.stringify(state.config)!==JSON.stringify(data.config);
       state=data;
       if(repaint)paint();
@@ -33,13 +35,16 @@ function sequoiaPage(){
         last?last.when.replace('T',' ')+' · '+providerName[last.source]+' · '+({scan:'扫描',sync:'同步',backfill:'回填'})[last.op]+
         (last.note?' · '+last.note:last.op==='backfill'?'完成，写入 '+last.count+' 条':last.op==='sync'&&!last.day?' · 休市跳过':'完成'):'首次使用请先回填所选数据源的历史行情');
       if(op==='configure')notice('已保存扫描设置');
-    }catch(e){if(root.isConnected){if(!state)root.textContent=e.message;else notice(e.message)}}
-    if(root.isConnected)timer=setTimeout(()=>{if(root.isConnected)void request()},state?.busy?2500:30000);
+    }catch(e){
+      if(signal.aborted||token!==seq)return;
+      if(!state)root.textContent=e.message;else notice(e.message);
+    }
+    timer=setTimeout(()=>request(),state?.busy?2500:30000);
   }
   function paint(){
     const {market:m,notice:n,config:c,labels}=state;
     const locked=state.preview||state.busy||!state.installed?'disabled':'';
-    const separate=m&&n?.marketDay===null;
+    const separate=n?.group&&(!m||n.marketDay===null||(n.marketDay??n.day)!==m.day);
     const sameClose=m&&m.day===db.date&&(!db.revision||m.revision===db.revision);
     const groups=[...(m?.groups||[]),...(n?.group?[n.group]:[])];
     const byCode=new Map();
@@ -52,10 +57,11 @@ function sequoiaPage(){
     const symbols=[...byCode.keys()].filter(s=>matches(s).length).sort((a,b)=>matches(b).length-matches(a).length);
     const multi=symbols.filter(s=>matches(s).length>1);
     const tabs=[['all','全部',symbols],['multi','多策略',multi],...Object.entries(labels).map(([k,label])=>[k,label,groups.find(g=>g.key===k)?.codes])];
+    if(!tabs.some(([key])=>key===active))active='all';
     const disabled=state.preview||state.busy?'disabled':'';
     const expanded=$('#sxSettings')?.open;
     root.innerHTML=`<section class="surface sxTop">
-      <div class="sxRow"><strong>${m?esc(m.day)+' 收盘 · '+(m.shared?'知势快照 + ':'')+providerName[m.source]+(m.shared?' 历史':'')+' · '+m.covered.toLocaleString()+' 只':'暂无行情结果'}</strong>
+      <div class="sxRow"><strong>Sequoia-X · ${m?esc(m.day)+' 收盘 · '+(m.shared?'知势快照 + ':'')+providerName[m.source]+(m.shared?' 历史':'')+' · '+m.covered.toLocaleString()+' 只':'暂无行情结果'}</strong>
       <button class="primary" id="sxRun" ${locked}>立即扫描</button></div>
       <div class="sxRow"><span id="sxStatus" role="status"></span><span>${c.daily?'交易日 19:15 自动扫描':'手动扫描'} · ${c.notify==='off'?'推送已关':c.notify==='cards'?'飞书卡片':'飞书摘要'}</span></div>
       <details id="sxSettings" ${expanded?'open':''}><summary>行情源、历史维护与推送设置</summary>
@@ -70,7 +76,7 @@ function sequoiaPage(){
       ${m?.shared?`<p class="sxInfo">按知势收盘量价计算，历史截至前一交易日。未纳入 ${m.excluded?.length||0} 只有成交但历史或复权衔接未通过的股票。</p>`:''}
       ${m&&m.day!==db.date?`<p class="warning">形态名单取自 ${esc(m.day)}，看板快照为 ${esc(db.date)}。日期不同，收盘价和涨跌幅列留空。</p>`:''}
       ${m?.day===db.date&&!sameClose?'<p class="warning">扫描结果与本次收盘版本未匹配，仅展示原名单。收盘价和涨跌幅留空，暂不计入联合判断。</p>':''}
-      ${separate?'<p class="warning">本轮未取得目标日行情。新公告仅在定向增发中展示，不计入形态重叠。</p>':''}
+      ${separate?'<p class="warning">公告与本轮行情未匹配，仅在定向增发中展示，不计入形态重叠。</p>':''}
       <section class="surface list"><div class="sxTabs">${tabs.map(([k,label,list])=>`<button data-sx="${k}">${label} <b>${groups.find(g=>g.key===k)?.issues?'异常':list?.length??'—'}</b></button>`).join('')}</div>
       <div class="sxRow sxInfo"><span id="sxRule"></span><input type="search" id="sxFilter" placeholder="筛选名称或代码" aria-label="筛选扫描结果"></div>
       <div id="sxRows"></div></section>
@@ -104,6 +110,7 @@ function sequoiaPage(){
     $('#sxSave').onclick=()=>request('configure',{source:$('#sxPrimary').value,fallbacks:all('.sxFallback').map(x=>x.value).filter(Boolean),daily:$('#sxAuto').checked,notify:$('#sxNotify').value});
     show();
   }
+  $('#technical-detail').addEventListener('technical-update',()=>{if(!state?.busy)void request()},{signal});
   void request();
 }
 return {sequoiaPage};

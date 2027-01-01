@@ -252,6 +252,9 @@ test('只在交易时段按分钟运行，重启去重、失败留存、恢复�
   time='2026-12-21T13:00:01';fail=false;await job.tick();assert.equal(job.status().warning,'');
   assert.equal(saved.samples,2);
   time='2026-12-22T08:00:00';await job.tick();assert.equal(calls,3);assert.equal(job.status().snapshot,null);
+  assert.equal(job.forClose('2026-12-22'),null);
+  assert.equal(job.forClose('2026-12-21').snapshot.samples,2);
+  assert.match(job.forClose('2026-12-21').warning,/采样不足/);
 });
 
 test('采集中切换收盘股票池时丢弃旧任务，不混入盘中报价和资金榜',async()=>{

@@ -126,7 +126,7 @@ export function createQuoteService({live=()=>({}),now=clock,request=fetch,auctio
   return async(ids,snapshot=false)=>{
     if(ids.some(id=>!indices.includes(id)&&!/^(sh6|sz[03]|bj[498])\d{5}$/.test(id)))throw Error('股票代码无效');
     const start=now(),time=start.slice(11,16);
-    if(snapshot&&time>='09:20'&&time<'09:30')return auction(ids,true);
+    if(snapshot&&time>='09:19'&&time<'09:30')return auction(ids,true);
     const {tape}=live(),day=start.slice(0,10);
     for(const id of ids){
       const q=tape?.stocks?.[id]??tape?.market?.[id];
@@ -282,5 +282,11 @@ export async function createFlowMonitor({stocks,universeDate=()=>null,universeRe
     const current=phase!=='closed'&&tape?.day===day&&fresh(tape.at,ref);
     return {phase,now:stamp.slice(0,19),tape:current?tape:null};
   }
-  return {tick,status,live,afterClose,lastSample:()=>snapshot?.at||null};
+  function forClose(day){
+    if(snapshot?.day!==day)return null;
+    const expected=completedMinutes(day+'T15:01:00');
+    const warning=snapshot.samples<expected?'资金采样不足，已记录 '+snapshot.samples+' / '+expected+' 次，未覆盖全天。':'';
+    return {snapshot,warning};
+  }
+  return {tick,status,live,afterClose,forClose,lastSample:()=>snapshot?.at||null};
 }

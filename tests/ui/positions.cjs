@@ -66,6 +66,7 @@ const {join}=require('node:path');
   await totals(['1,300.00','0.00','+295.00','0.00','+295.00']);
   assert.match(await p.innerText('.holdingsTable h2'),/1 只待记录/);
   assert.match(await p.innerText('.holdingsTable .observeSummary'),/认错条件 收盘跌破前低/);
+  await p.locator('.observeSummary a[href="#technical-sh600000"]').filter({hasText:/收盘 · 启动 .*阶段 .*形态/}).waitFor();
   await click('[data-observe]');
   assert.equal(await p.inputValue('#planReason'),entry);
   assert.equal(await p.inputValue('#planInvalid'),'收盘跌破前低');

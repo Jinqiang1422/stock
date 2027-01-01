@@ -1,4 +1,4 @@
-const {aiResearch,evidenceSlot,attachEvidence}=(()=>{
+const {aiResearch,evidenceSlot,attachEvidence,technicalHint}=(()=>{
 async function aiResearch(seq,fill=false){
   const body=$('#labBody'),r=db.strategy;
   const status=old()?'历史观察 · 快照已过期':r.problem?'正式策略待核验':r.cap?'正式策略新仓上限 '+r.cap+'%':'正式策略暂停开仓';
@@ -59,16 +59,36 @@ function aiComparison(v){
 function evidenceSlot(id){
   return `<div class="evidence" data-evidence="${id}">正在核对本机数据…</div>`;
 }
+function technicalHint(id){
+  return online&&lookup[id]?`<small><a class="link" href="#technical-${esc(id)}" data-evidence="${esc(id)}">核对收盘信号…</a></small>`:'';
+}
 async function attachEvidence(root){
   const boxes=Array.from(root.querySelectorAll('[data-evidence]'));
   if(!online||!boxes.length)return;
+  for(let i=0;i<boxes.length;i+=60){
+    if(!root.isConnected)return;
+    await fillEvidence(root,boxes.slice(i,i+60));
+  }
+}
+async function fillEvidence(root,boxes){
+  const token=Symbol();
+  for(const box of boxes)box.readToken=token;
   const ids=boxes.map(b=>b.dataset.evidence);
   let data;
   try{data=await api('evidence',{date:db.date,ids})}
-  catch(e){for(const box of boxes)if(box.isConnected)box.textContent='交叉核对暂不可用 · '+e.message;return}
+  catch(e){for(const box of boxes)if(box.isConnected&&box.readToken===token)box.textContent='交叉核对暂不可用 · '+e.message;return}
   for(const box of boxes){
-    if(!box.isConnected)continue;
-    const id=box.dataset.evidence,{stage,patterns,funds}=data.rows[id];
+    if(!box.isConnected||box.readToken!==token)continue;
+    const id=box.dataset.evidence,proof=data.rows?.[id];
+    if(!proof){box.textContent='收盘信号待核验';continue}
+    const {stage,patterns,funds,start}=proof;
+    const launch=start?technicalStartLabel(start.stage):data.startDate===db.date&&!data.startMissing?.includes(id)?'未入池':'待核验';
+    if(box.matches('a')){
+      const hits=patterns?.join('、')||(patterns&&!data.scanPartial?'未命中':'待核验');
+      const phase=technicalPhase(stage?.phase);
+      box.textContent=db.date.slice(5)+' 收盘 · 启动 '+launch+' · 阶段 '+phase+' · 形态 '+hits;
+      continue;
+    }
     const industry=db.pulse?.date===db.date?db.pulse.sectors.find(g=>g.leaders.some(s=>s.id===id)):null;
     const missing=day=>day&&day!==db.date?'数据为 '+day+'，已排除':'同日数据不足';
     const line=(key,title,text)=>`<div><a href="#${key}">${title} ↗</a><span>${esc(text)}</span></div>`;
@@ -78,6 +98,7 @@ async function attachEvidence(root){
       Number.isFinite(stage.pivot)?'关键点 '+fix(stage.pivot)+' 元':''].filter(Boolean).join(' · '):null;
     const flow=funds?`净流入榜 ${funds.net??'—'} 次 · 流入榜 ${funds.inflow??'—'} 次`:missing(data.flowAt?.slice(0,10));
     box.innerHTML=(root.id==='studyEvidence'?`<strong>${labelStock(id)} · ${db.date} 收盘核对</strong>`:'')+line('pulse','行业',Number.isFinite(strength)?`${industry.name} · 5 日相对市场 ${strength>0?'+':''}${fix(strength)} 个百分点`:'行业数据不足')+
+      line('strong-start','启动',start?launch+' · '+start.startDate:launch)+
       line('stage','阶段',trend||missing(data.stageDate))+
       line('sequoia','形态',patterns?((patterns.join('、')||'有效分组未命中')+(data.scanPartial?' · 部分缺失':'')):missing(data.scanDate))+
       line('flow','资金',flow)+
@@ -117,5 +138,5 @@ function aiValidation(v){
     <div class="scroll"><table id="aiTrials"><thead><tr><th>信号日</th><th>起算日</th><th>截止日</th><th>双期名单</th><th>双期确认</th><th>原始名单</th><th>原始排名</th><th>低波动</th><th>池等权</th><th>沪深 300</th></tr></thead>
     <tbody>${[...v.trials].reverse().map(t=>`<tr><td>${t.date}</td><td>${t.entry}</td><td>${t.exit}</td><td>${t.stableIds.map(code).map(esc).join(' / ')||'—'}</td><td>${t.stable==null?'—':pct(t.stable)}</td><td>${t.ids.map(code).map(esc).join(' / ')}</td><td>${pct(t.top)}</td><td>${pct(t.lowVol)}</td><td>${pct(t.pool)}</td><td>${pct(t.benchmark)}</td></tr>`).join('')}</tbody></table></div></details></div>`;
 }
-return {aiResearch,evidenceSlot,attachEvidence};
+return {aiResearch,evidenceSlot,attachEvidence,technicalHint};
 })();

@@ -5,7 +5,7 @@ const yoy=n=>Number.isFinite(n)?pct(n):'—';
 const money=n=>Number.isFinite(n)?fix(n/1e8):'—';
 const labelStock=id=>lookup[id]?name(id):esc(id);
 async function api(part,input,signal){
-  const linked=['studio','evidence','strong-start','ai-screen','research','pulse'].includes(part);
+  const linked=['studio','technical','evidence','strong-start','ai-screen','research','pulse'].includes(part);
   if(linked)input={...input,date:db.date,revision:db.revision,decisionId:db.decisionId};
   const r=await fetch('/api/'+part,{signal,method:'POST',headers:{'X-Local':'1','Content-Type':'application/json'},body:JSON.stringify(input)});
   const data=await r.json();
@@ -17,7 +17,7 @@ function study(id){
   if(!lookup[id])return;
   if($('#modal').open)$('#modal').close();
   studyId=id;labTab='research';
-  if(view==='lab'&&location.hash==='#lab'){lab();scrollTo(0,0)}else location.hash='lab';
+  if(view==='lab'&&location.hash==='#lab'){route()}else location.hash='lab';
 }
 function monitorButton(id){
   const on=radarState?.rows.some(row=>row.id===id);
@@ -41,24 +41,26 @@ function bindSymbol(action){
     action((exact||list[0]).id);input.value='';
   };
 }
-function lab(page='lab'){
+function lab(page,id,title){
   labTab=page==='lab'?'research':page;
   const seq=++labSequence;
-  $('#content').innerHTML=top(pages[labTab==='research'?'lab':labTab],'')+'<section class="surface list lab"><div id="labBody"></div></section>';
+  $('#content').innerHTML=top(page==='lab'?'个股投研':title,'')+'<section class="surface list lab"><div id="labBody"></div></section>';
   if(!online){$('#labBody').innerHTML='<p class="lab-note">双击「启动看板.cmd」使用联网投研、盯盘和筛选。</p>';return}
   if(labTab==='ai')return aiResearch(seq);
   if(labTab==='radar'){
     $('#labBody').innerHTML=`<div class="lab-row">${stockForm('加入盯盘')}<form class="lab-form" id="thresholdForm"><label>涨跌幅 ± <input aria-label="提醒涨跌幅" type="number" min="0.1" max="30" step="0.1" required> %</label><button class="link">保存</button></form></div><div id="radarRows" aria-live="polite">正在读取监控状态…</div>`;
+    if(lookup[id])$('#symbolForm input').value=code(id);
     bindSymbol(id=>changeRadar({op:'add',id}));
     $('#thresholdForm').onsubmit=e=>{e.preventDefault();changeRadar({op:'threshold',value:Number($('#thresholdForm input').value)})};
     if(radarState)paintRadar();
     void pollRadar();return;
   }
-  const id=studyId||[...saved][0]||db.picks[0];
+  if(id&&!lookup[id]){$('#labBody').innerHTML='<p class="lab-note">股票不在当前快照中，<a class="link" href="#lab">重新选择股票</a></p>';return}
   if(!id){
     $('#labBody').innerHTML=`<div class="lab-row">${stockForm('查询')}</div><p class="lab-note">输入股票名称或代码，查看财报、估值、公告和交叉验证。</p>`;
     bindSymbol(study);return;
   }
+  studyId=id;
   $('#labBody').innerHTML=`<div class="lab-row">${stockForm('查询')}<div class="lab-shortcuts">${[...new Set([...saved,...(radarState?.rows||[]).map(r=>r.id),...db.picks])].filter(k=>lookup[k]&&k!==id).slice(0,4).map(k=>`<button class="link" data-action="study" data-id="${k}">${name(k)}</button>`).join('')}</div></div>${liveTag(id)}<div id="studyEvidence">${evidenceSlot(id)}</div><div id="studyResult" aria-live="polite" class="lab-note">正在读取 ${labelStock(id)} 的财报、行情与公告…</div>`;
   bindSymbol(study);
   void attachEvidence($('#studyEvidence'));
@@ -74,7 +76,7 @@ function studyReport(r){
   const metrics=metricList([[s.traded===false?'无成交参考价（元）':'收盘价（元）',fix(s.close)],['滚动市盈率',numberText(v?.pe,' 倍')],['近 20 日涨跌幅',yoy(t?.change20)],['近 60 日涨跌幅',yoy(t?.change60)]]);
   const statements=financials.slice(0,5).map(row=>`<tr><td>${esc(row.period)}</td><td>${money(row.revenue)}</td><td>${yoy(row.revenueGrowth)}</td><td>${money(row.profit)}</td><td>${yoy(row.growth)}</td><td>${numberText(row.gross,'%')}</td><td>${numberText(row.cashPerShare)}</td></tr>`).join('');
   const news=notices?.slice(0,5).map(n=>`<div class="bulletin"><time>${esc(n.date)}</time>${n.url?`<a href="${esc(n.url)}" target="_blank" rel="noopener noreferrer">${esc(n.title)}</a>`:esc(n.title)}</div>`).join('');
-  return `<div class="lab-row"><div class="line"><h2>${name(s.id)}</h2>${fullCode(s.id)}${star(s.id)}</div><div class="lab-shortcuts"><a class="link" href="#desk-report-${s.id}">决策报告与多空复核 →</a><button class="link" data-action="stock" data-id="${s.id}">查看日线</button>${monitorButton(s.id)}</div></div>
+  return `<div class="lab-row"><div class="line"><h2>${name(s.id)}</h2>${fullCode(s.id)}${star(s.id)}</div><div class="lab-shortcuts"><button class="link" data-action="stock" data-id="${s.id}">查看日线</button>${monitorButton(s.id)}</div></div>
     ${metrics}<div class="insight-text">${r.insights.map(esc).join(' ')||'部分数据暂缺，请稍后重试。'}</div>
     <h3>财报对比 <small>年初至报告期末累计 · 金额单位亿元</small></h3>
     ${f?`<div class="scroll"><table><thead><tr><th>报告期</th><th>营收</th><th>营收同比</th><th>归母净利</th><th>净利同比</th><th>毛利率</th><th>每股经营现金流（元）</th></tr></thead><tbody>${statements}</tbody></table></div>`:'<p class="lab-note">财务数据暂缺</p>'}
@@ -109,7 +111,7 @@ async function changeRadar(input){
     const unread=event&&load('lastAlert','')!==event.id+event.key;
     const displaying=view==='lab'&&labTab==='radar'&&!document.hidden;
     if(unread&&displaying)store('lastAlert',event.id+event.key);
-    all('#mainNav a[href="#watch"],#sectionNav a[href="#radar"]').forEach(el=>el.classList.toggle('unread',!!unread&&!displaying));
+    all('#mainNav a[href="#watch"],#sectionNav a[href^="#radar"]').forEach(el=>el.classList.toggle('unread',!!unread&&!displaying));
   }catch(error){
     if(input.op!=='status')notice(error.message);
     if($('#radarRows'))$('#radarRows').textContent=error.message;
@@ -127,6 +129,6 @@ if(online){
   document.addEventListener('visibilitychange',checkRadar);
   setInterval(checkRadar,30000);
 }
-const studySymbol=()=>studyId,currentStudy=seq=>seq===labSequence;
+const studySymbol=()=>studyId||[...saved][0]||db.picks[0],currentStudy=seq=>seq===labSequence;
 return {numberText,yoy,labelStock,api,study,monitorButton,learnButton,lab,metricList,studySymbol,currentStudy};
 })();

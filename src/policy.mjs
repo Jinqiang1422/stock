@@ -3,7 +3,7 @@ import {cached} from './history.mjs';
 
 const shanghai='https://www.sse.com.cn/aboutus/mediacenter/hotandd/';
 const shenzhen='https://www.szse.cn/aboutus/trends/news/';
-const regulator='https://www.csrc.gov.cn/searchList/a1a078ee0bc54721ab6b148884c784a8?_isAgg=true&_isJson=true&_pageSize=20&_template=index&_rangeTimeGte=&_channelName=&page=';
+export const regulator='https://www.csrc.gov.cn/searchList/a1a078ee0bc54721ab6b148884c784a8?_isAgg=true&_isJson=true&_pageSize=20&_template=index&_rangeTimeGte=&_channelName=&page=';
 const feeds=['上交所','深交所','证监会'];
 const horizon=60;
 const activeDays=20;

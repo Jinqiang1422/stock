@@ -30,12 +30,13 @@ async function repairLauncher(){
     {cwd:root,windowsHide:true,timeout:20000});
 }
 
-export async function execute({op,source,fallbacks,cards,lastDay,revision},progress,{launch=spawn,repair=repairLauncher}={}){
+export async function execute({op,source,fallbacks,cards,lastDay,revision,closeOnly},progress,{launch=spawn,repair=repairLauncher}={}){
   const args=['-X','utf8','-u',pathTo('scripts/sequoia.py'),op,source];
   if(op==='scan')args.push('--fallbacks',...fallbacks);
   if(op==='scan'&&lastDay)args.push('--last-day',lastDay);
   if(op==='scan'&&revision)args.push('--revision',revision);
-  if(cards)args.push('--cards');
+  if(closeOnly)args.push('--close-only');
+  else if(cards)args.push('--cards');
   const attempt=()=>new Promise((resolve,reject)=>{
     const task=launch(python,args,{cwd:root,windowsHide:true,stdio:['ignore','pipe','pipe'],
       timeout:op==='backfill'?12*3600_000:op==='sync'?3600_000:1800_000});
@@ -98,7 +99,13 @@ export async function createSequoia({dir=root,now=clock,run=execute,installed=()
     let note=problem||'';
     const active=market();
     const shared=report?.revision||report?.shared&&job.revision;
-    const outdated=job.revision!==active?.revision||shared&&(report.revision!==job.revision||report.day!==active?.date);
+    const outdated=job.revision!==active?.revision||(job.closeOnly||shared)&&(report?.revision!==job.revision||report?.day!==active?.date);
+    const regressed=report?.day&&state.market?.day===active?.date&&active?.revision&&
+      state.market.revision===active.revision&&(report.day<active.date||report.day===active.date&&!shared);
+    if(report&&job.op==='scan'&&regressed&&!outdated){
+      note='本次数据与当前收盘版本不匹配，保留已核验形态。';
+      report={...report,day:null};
+    }
     if(report&&job.op==='scan'&&outdated){
       note='收盘版本已变化，已保留上次扫描，请重新扫描。';
       report=null;
@@ -106,7 +113,7 @@ export async function createSequoia({dir=root,now=clock,run=execute,installed=()
     if(report){
       if(report.groups.some(g=>g.issues))note+=' 部分策略数据异常，请查看对应分组。';
       if(report.groups.some(g=>g.pushFailed))note+=' 飞书卡片未确认送达。';
-      if(job.notify==='dashboard'&&report.groups.some(g=>g.codes.length)){
+      if(!regressed&&job.notify==='dashboard'&&report.groups.some(g=>g.codes.length)){
         try{note+=' '+(await send(summary(report))||'已推送飞书摘要')}catch{note+=' 飞书摘要未确认送达。'}
       }
     }
@@ -114,22 +121,22 @@ export async function createSequoia({dir=root,now=clock,run=execute,installed=()
     // An unavailable market must not erase the last validated market selection.
     const next={...state,last};
     if(report){
-      if(report.day)next.market={...report,groups:report.groups.filter(g=>g.key!=='private_placement')};
-      next.notice={day:report.noticeDay,marketDay:problem?null:report.day,group:report.groups.find(g=>g.key==='private_placement')};
+      if(report.day)next.market={...report,scannedAt:when,groups:report.groups.filter(g=>g.key!=='private_placement')};
+      if(!job.closeOnly)next.notice={day:report.noticeDay,marketDay:problem?null:report.day,group:report.groups.find(g=>g.key==='private_placement')};
     }
     await save(next);
   }
-  async function start(op,source,scheduledDay){
+  async function start(op,source,scheduledDay,closeOnly=false){
     if(!installed())throw Error('请先运行 scripts/setup-sequoia.py');
     if(!providers.includes(source))throw Error('未知数据源');
     // Reserve the scheduled run before any external notification, including on restart.
     if(scheduledDay)await save({...state,attempt:scheduledDay});
     const notify=scheduledDay?state.config.notify:'off';
     const revision=op==='scan'?market()?.revision:undefined;
-    const job=busy={op,source,step:op,started:now().slice(0,19),notify,revision};
+    const job=busy={op,source,closeOnly,step:op,started:now().slice(0,19),notify,revision};
     failure='';
     const lastDay=scheduledDay?undefined:state.market?.day;
-    Promise.resolve().then(()=>run({op,source,fallbacks:state.config.fallbacks,cards:notify==='cards',lastDay,revision},
+    Promise.resolve().then(()=>run({op,source,closeOnly,fallbacks:state.config.fallbacks,cards:notify==='cards',lastDay,revision},
       step=>{job.step=step})).catch(e=>({problem:e.message})).then(output=>serial(async()=>{
         try{await finish(job,output)}catch{failure='无法保存扫描结果，请检查本机存储'}
         finally{busy=null}
@@ -146,7 +153,10 @@ export async function createSequoia({dir=root,now=clock,run=execute,installed=()
         return status();
       }
       if(!['scan','sync','backfill'].includes(input?.op))throw Error('未知操作');
-      return start(input.op,input.op==='scan'?state.config.source:input.source);
+      const closeOnly=input.op==='scan'&&input.closeOnly===true;
+      if(closeOnly&&(!input.revision||input.revision!==market()?.revision))throw Error('收盘版本已变化');
+      if(closeOnly&&state.config.source!=='tickflow')throw Error('当前行情源不支持统一收盘快照');
+      return start(input.op,input.op==='scan'?state.config.source:input.source,undefined,closeOnly);
     });
   }
   function tick(){

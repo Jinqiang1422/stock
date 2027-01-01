@@ -21,7 +21,7 @@ export function headlines(rows,stock,stamp){
   }
   return items.sort((a,b)=>b.date.localeCompare(a.date)).slice(0,8);
 }
-async function newsFor(stock){
+export async function newsFor(stock){
   const param={uid:'',keyword:stock.name,type:['cmsArticle'],client:'web',clientType:'web',clientVersion:'curr',
     param:{cmsArticle:{searchScope:'default',sort:'time',pageIndex:1,pageSize:20,preTag:'',postTag:''}}};
   const query=new URLSearchParams({cb:'callback',param:JSON.stringify(param)});

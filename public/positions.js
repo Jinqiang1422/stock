@@ -72,7 +72,7 @@ function unlockSummary(ids){
 
 function holdings(){
  $('#stale').innerHTML='';
- $('#content').innerHTML=`<div class="heading"><div class="line"><h1>持仓监控</h1><span class="date">本机服务</span></div><button id="newPosition" class="primary" disabled>${ico('plus',17)} 登记买入</button></div>${deskLinks('holdings')}<section id="portfolio" aria-live="polite"></section><section class="surface checkpoints" id="checkpoints"></section>`;
+ $('#content').innerHTML=`<div class="heading"><div class="line"><h1>持仓监控</h1><a class="link date" href="#desk-imports">批量导入</a></div><button id="newPosition" class="primary" disabled>${ico('plus',17)} 登记买入</button></div><section id="portfolio" aria-live="polite"></section><section class="surface checkpoints" id="checkpoints"></section>`;
  showCheckpoints();
  if(!online){$('#portfolio').innerHTML='<div class="surface empty">离线快照不含持仓信息。请双击「启动看板.cmd」使用盘中监控。</div>';return}
  $('#newPosition').onclick=()=>editPosition();refreshPositions();
@@ -150,6 +150,74 @@ function signalPanel(rows,active,mark){
 }
 let reviewTab='',roundWindow=20;
 const weightText=n=>Number.isFinite(n)?fix(n,1)+'%':'—';
+const morningTime=t=>t?esc(String(t).replace('T',' ')):'待核实';
+function morningLink(url,label){
+ if(!/^https?:\/\//i.test(url)||!URL.canParse(url))return label+'待核实';
+ const link=new URL(url);
+ if(link.username||link.password)return label+'待核实';
+ return `<a href="${esc(link.href)}" target="_blank" rel="noopener noreferrer">${label} ↗</a>`;
+}
+function morningEvent(e,stock,key){
+ const fields=[['机构表述',e.view],['影响假设',e.hypothesis],['业务及利润',e.impact],['支持证据',e.support],['反向证据',e.counter],
+  ['价格反映',e.priced],['置信度',e.confidence],['研究建议',e.advice],['失效条件',e.invalid],['下一观察点',e.next]];
+ return `<details class="morningEvent" id="${key}"><summary>${esc(e.kind||'待核实')} · ${esc(e.scope||'待核实')} · ${esc(e.title)}</summary>
+ <p>${stock} · ${esc(e.source||'来源待核实')} · ${morningLink(e.url,'原文')}</p>
+ <p class="muted">北京时间 · 发布 ${morningTime(e.publishedAt)} · 公告日期 ${morningTime(e.date)} · 抓取 ${morningTime(e.fetchedAt)}
+ ${e.observedAt||e.observedUrl?` · 索引可见 ${morningTime(e.observedAt)} · ${morningLink(e.observedUrl,'索引')}`:''}</p>
+ <dl>${fields.map(([label,value])=>`<dt>${label}</dt><dd>${esc(value??'待核实')}</dd>`).join('')}</dl></details>`;
+}
+function morningStock(r,key){
+ const stock=esc(r.name)+' '+esc(code(r.id));
+ if(r.pending)return `<tbody data-stock="${esc(r.id)}"><tr class="morningPending"><td><b>${stock}</b></td>
+ <td data-label="持有 / 可卖">${esc(r.qty??'—')} / ${esc(r.available??'—')}<small>成本 ${esc(r.cost??'—')}</small></td>
+ <td colspan="6" class="muted">${esc(r.pending)}</td></tr></tbody>`;
+ const pnl=n=>`<span class="${color(n)}">${profitText(n)}</span>`;
+ return `<tbody data-stock="${esc(r.id)}"><tr>
+ <td><b>${stock}</b><small>持股市值占比 ${weightText(r.weight)}</small></td>
+ <td data-label="持有 / 可卖">${esc(r.qty??'—')} / ${esc(r.available??'—')}<small>成本 ${esc(r.cost??'—')}</small></td>
+ <td data-label="竞价参考价">${cashText(r.price)}<small>${morningTime(r.quoteTime?.slice(11))}${r.quoteSource?' · '+esc(r.quoteSource):''}</small></td>
+ <td data-label="浮动盈亏">${pnl(r.floating)}</td>
+ <td data-label="当日盈亏">${pnl(r.daily)}</td>
+ <td data-label="当日 / 累计已实现">${pnl(r.dailyRealized)} / ${pnl(r.realized)}</td>
+ <td data-label="消息结论">${esc(r.conclusion)}</td><td><b>${esc(r.advice)}</b></td></tr>
+ <tr class="morningEvidence"><td colspan="8">
+ <p><b>建议依据</b>　${esc(r.basis)}</p><p><b>失效条件</b>　${esc(r.invalid)}</p><p><b>下一观察点</b>　${esc(r.next)}</p>
+ <p class="muted">前收 ${cashText(r.previous)}（${morningTime(r.previousDate)}） · 止盈 / 止损 ${cashText(r.upper)} / ${cashText(r.lower)} · 已持有 ${esc(r.held??'—')} 个交易日</p>
+ <p class="muted">${r.plan?`计划持有 ${esc(r.plan.days)} 个交易日 · 买入理由 ${esc(r.plan.reason)} · 认错条件 ${esc(r.plan.invalid)}`:'缺少核查时点的持仓计划'}</p>
+ ${r.events.map((e,i)=>morningEvent(e,stock,key+'-'+i)).join('')}
+ </td></tr></tbody>`;
+}
+function morningDetails(r,prefix){
+ return `<p class="muted">北京时间 · 核查范围 ${morningTime(r.start)} 至 ${morningTime(r.cutoff)} · 生成 ${morningTime(r.generatedAt)}</p>
+ <div class="morningSummary">${r.summary.map(line=>'<p>'+esc(line)+'</p>').join('')}</div>
+ ${r.missing.length?`<p class="warning">待核实 · ${esc(r.missing.join('、'))}</p>`:''}
+ ${r.rows.length?`<p class="muted">按核查时持仓展示，单位为元、股。竞价虚拟参考价仅用于估算，缺失项以「—」标示。建议仅供研究。</p>
+ <div class="scroll"><table aria-label="盘前持仓核查"><thead><tr><th>股票</th><th>持有 / 可卖</th><th>竞价参考价</th><th>浮动盈亏</th><th>当日盈亏</th><th>当日 / 累计已实现</th><th>消息结论</th><th>研究建议</th></tr></thead>
+ ${r.rows.map(row=>morningStock(row,prefix+esc(r.day)+'-'+esc(row.id))).join('')}</table></div>`:'<p>核查时没有持仓。</p>'}`;
+}
+function morningPanel(m){
+ if(!m)return '';
+ const r=m.report;
+ const status={waiting:'等待核查',running:'核查中',closed:'休市',error:'核查异常',done:'已核查',changed:'持仓已变动'}[m.state]||'待核实';
+ const title=`09:20 持仓消息核查 · ${status}`;
+ const note=[m.message,m.nextDay&&'下一交易日 '+m.nextDay].filter(Boolean).map(esc).join(' · ');
+ if(!r)return `<section id="morning" class="surface"><b>${title}</b> <span class="muted">${note}</span></section>`;
+ const pending=r.rows.filter(p=>p.pending).length;
+ const archive=m.archive?`<button class="link" id="morningHistory">查看${m.archive.replay?'历史回放':'原始报告'} · ${esc(m.archive.day)}</button>`:'';
+ const list=!r.rows.length?'<p>当前没有持仓。</p>':pending===r.rows.length?
+   `<div class="morningList">${r.rows.map(p=>`<div data-stock="${esc(p.id)}"><b>${esc(p.name)} ${esc(code(p.id))}</b><span>${p.qty==null?'股数待补录':esc(p.qty)+' 股'}</span><span class="muted">${esc(p.pending)}</span></div>`).join('')}</div>`:
+   morningDetails(r,'news-');
+ return `<details class="surface homeMore morningReport" id="morning"><summary>${title} · 当前持仓 ${r.rows.length} 只${r.missing.length?' · 部分待核实':''}</summary>
+ <div><p class="muted">${note}</p>${list}${archive}</div></details>`;
+}
+async function showMorningHistory({day,replay}){
+ dialog((replay?'历史回放':'原始报告')+' · '+esc(day),'<div class="doc morningReport" id="morningArchive">正在读取…</div>',true);
+ const area=$('#morningArchive');
+ try{
+   const r=await positionsApi({op:'morning-history',day});
+   area.innerHTML='<p>以下为历史持仓，可能与当前持仓不同。</p>'+morningDetails(r,'archive-');
+ }catch(e){area.textContent=e.message}
+}
 function reviewLines(r){
  const missing=r.lines.filter(x=>x.reason).length;
  return `<p>按当日贡献从低到高排列 · 前收盘日 ${r.previousDate||'暂缺'} · 已扣已录税费${missing?' · '+missing+' 只数据不全，暂不合计':''}</p>
@@ -207,7 +275,7 @@ function observationRow(p){
    o.plan?`<span class="muted">买入理由</span> ${esc(o.plan.reason)}<br><span class="muted">认错条件</span> ${esc(o.plan.invalid)}`:'待补写买入理由、持有时间和认错条件';
  return `<tr class="holdingJournal"><td colspan="9"><div class="observeLine">
  <div class="muted">${holdingPeriod(o)}${!d&&o.lastDate?`<small>上次记录 ${o.lastDate}</small>`:''}</div>
- <div class="observeSummary">${summary}</div>
+ <div class="observeSummary">${summary}${technicalHint(p.id)}</div>
  <div class="observeActions"><a class="link" href="#desk-report-${p.id}">复核证据</a><button class="blue" data-observe="${p.id}">${d?'修改今日观察':o.plan?'记录今日观察':'补写持仓计划'}</button>
  ${o.count?`<button class="muted" data-history="${p.id}">历史 ${o.count}</button>`:''}</div>
  </div></td></tr>`;
@@ -282,6 +350,7 @@ function paintPositions(){
  ${!active&&cached?'<p class="warning">'+cached+' 只仍用休市前报价暂估，持仓市值和盈亏待核验。</p>':''}
  ${s.missing||s.unpriced?`<p class="warning">${s.missing?s.missing+' 只原持仓待补录股数。':''}${s.unpriced?s.unpriced+' 只持仓暂无有效估值。':''}市值、浮动盈亏和总盈亏待数据齐全后显示。</p>`:''}
  ${!bound?'<p class="warning">飞书尚未绑定，无法发送持仓提醒。</p>':''}${warning&&active?`<p class="warning">${esc(warning)}${cached?`其中 ${cached} 只用 90 秒内最近有效价暂估盈亏。`:''}</p>`:''}
+ ${morningPanel(portfolio.morning)}
  <div class="surface list positionList holdingsTable"><div class="listhead"><h2>我的持仓 <span class="muted">${rows.length} 只${observationStatus}</span></h2><span class="muted">${day?esc(day)+' · ':''}手动记账 · 元、股</span></div>
  ${!rows.length?`<div class="empty"><span class="signal blue">${ico('target',32)}</span><h2>${trades.length?'当前已清仓':'还没有登记持仓'}</h2><p>按已成交的价格和股数记账，自动计算成本、盈亏与提醒价。</p><button class="primary" id="firstPosition">登记买入</button></div>`:`<div class="scroll"><table><thead><tr><th>股票 / 最近买入</th><th>持有 / 可卖</th><th>每股成本</th><th>现价 / 市值</th><th>浮动盈亏</th><th>当日实现盈亏</th><th>累计已实现盈亏</th><th>止盈 / 止损</th><th>操作</th></tr></thead>${rows.map(p=>`<tbody aria-label="${esc(p.name)}">${holdingRow(p,realizedById.get(p.id))}${observationRow(p)}</tbody>`).join('')}</table></div>`}</div>
  ${portfolio.hasJournals?'<button class="link journalHistoryLink" data-history="">查看全部观察历史（含已清仓）</button>':''}
@@ -299,6 +368,7 @@ function paintPositions(){
    const roundScroll=area.querySelector('.prRounds')?.scrollTop||0;
    const opened=[...area.querySelectorAll('details[open][id]')].map(d=>d.id);
    area.innerHTML=markup;area.rendered=markup;
+   void attachEvidence(area);
    for(const id of opened)if(document.getElementById(id))document.getElementById(id).open=true;
    if(area.querySelector('.prRounds'))area.querySelector('.prRounds').scrollTop=roundScroll;
    area.querySelectorAll('.scroll').forEach((el,i)=>el.scrollLeft=scrolls[i]||0);
@@ -312,6 +382,7 @@ function paintPositions(){
    area.querySelector(selector)?.focus({preventScroll:true});
  };
  if($('#firstPosition'))$('#firstPosition').onclick=()=>editPosition();
+ if($('#morningHistory'))$('#morningHistory').onclick=()=>showMorningHistory(portfolio.morning.archive);
  area.querySelectorAll('[data-observe]').forEach(b=>b.onclick=()=>editObservation(rows.find(p=>p.id===b.dataset.observe)));
  area.querySelectorAll('[data-history]').forEach(b=>b.onclick=()=>journalHistory(b.dataset.history||undefined));
  if($('#tradeFilter'))$('#tradeFilter').onchange=e=>{tradeFilter=e.target.value;tradeLimit=20;paintPositions()};

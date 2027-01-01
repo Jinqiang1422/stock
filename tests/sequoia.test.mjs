@@ -170,3 +170,50 @@ test('盘后修订发生在扫描中时保留上次报告，禁发过期摘要�
   await (await createSequoia(opts)).tick();
   assert.equal(sent.length,0);
 });
+
+test('统一补扫只发布指定收盘版本的形态，保留独立公告，不发送消息',async t=>{
+  const {opts,sent}=await fixture(t);
+  const revision='current';
+  let verified=true;
+  const service=await createSequoia({...opts,market:()=>({date:day,revision}),run:async job=>{
+    assert.equal(job.cards,false);
+    return {report:{...result.report,revision:verified?revision:undefined,groups:job.closeOnly?result.report.groups.slice(0,1):result.report.groups}};
+  }});
+  await service.request({op:'scan'});
+  const first=await done(service);
+  await assert.rejects(service.request({op:'scan',closeOnly:true,revision:'old'}));
+  const refresh=()=>service.request({op:'scan',closeOnly:true,revision});
+  await refresh();
+  const updated=await done(service);
+  assert.deepEqual(updated.notice,first.notice);
+  assert.equal(updated.market.revision,revision);
+  verified=false;
+  await refresh();
+  const failed=await done(service);
+  assert.equal(failed.market.revision,revision);
+  assert.match(failed.last.note,/版本/);
+  assert.deepEqual(sent,[]);
+});
+
+test('同日独立来源的手动重扫不能覆盖已匹配快照的形态结果，失败重试保留原公告',async t=>{
+  const {opts}=await fixture(t);
+  const revision='current';
+  let run=0;
+  const s=await createSequoia({...opts,market:()=>({date:day,revision}),run:async()=>{
+    run++;
+    if(run===1)return {report:{...result.report,revision}};
+    if(run===2)return result;
+    return {problem:'缺少历史行情'};
+  }});
+  await s.request({op:'scan'});
+  const first=await done(s);
+  await s.request({op:'scan'});
+  const next=await done(s);
+  assert.deepEqual(next.market,first.market);
+  assert.equal(next.notice.marketDay,null);
+  await s.request({op:'scan',closeOnly:true,revision});
+  const last=await done(s);
+  assert.deepEqual(last.market,first.market);
+  assert.deepEqual(last.notice,next.notice);
+  assert.equal(last.last.note,'缺少历史行情');
+});

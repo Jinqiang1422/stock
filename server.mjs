@@ -50,7 +50,7 @@ if(build){
   const getQuotes=createQuoteService({live:()=>flow?.live()??{}});
   const health=()=>studio.health();
   const common={post,preview,market,storage,notify,flow,getQuotes,loadBars};
-  const {radar,monitor,checkpoints}=await portfolioApi({...common,state,health,bound,close:async day=>{
+  const {radar,monitor,checkpoints,morning}=await portfolioApi({...common,state,health,bound,close:async day=>{
     const data=market();
     if(data.date!==day||data.plan?.version!==3||data.plan.risk?.originalCap==null||data.plan?.incomplete||data.strategy.policy?.missing.length)await check();
     if(market().date===day)await deliver();
@@ -101,6 +101,7 @@ if(build){
     }
     void flow.tick();setInterval(flow.tick,10000);
     if(checkpoints){void checkpoints.tick();setInterval(checkpoints.tick,5000)}
+    if(morning){void morning.tick();setInterval(morning.tick,2000)}
     tick(true);
     setInterval(tick,5*60000);
   }
