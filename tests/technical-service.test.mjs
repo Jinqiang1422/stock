@@ -24,13 +24,13 @@ function setup(){
         state.request=input;
         state.busy=true;
       }
-      return {installed:true,busy:state.busy,market:state.scan,labels:{turtle:'海龟突破'}};
+      return {installed:true,busy:state.busy,failure:state.failure,market:state.scan,labels:{turtle:'海龟突破'}};
     }},
     aistock:async({op})=>{
       calls.push('stage.'+op);
       return {installed:true,data:state.stage,date:state.stage?.asOf,canRun:true,status:{running:false}};
     },
-    flow:{forClose:()=>({snapshot:{day:date,at:date+'T14:31:00',samples:4,tracked:{net:{[id]:{hits:state.hits}},inflow:{}}}})}
+    flow:{forClose:()=>({warning:state.warning,snapshot:{day:date,at:date+'T14:31:00',samples:4,tracked:{net:{[id]:{hits:state.hits}},inflow:{}}}})}
   },(...args)=>{state.builds++;return createTechnical(...args)});
   return {state,calls,read:input=>state.service(snapshot,input)};
 }
@@ -57,6 +57,55 @@ test('并发读合用三份快照，交叉核对复用综合名单计算，资�
   const pending=read();
   state.snapshot={...snapshot,revision:'v2'};
   assert.equal(await pending,null);
+});
+
+test('条件轮询仍核验各来源，只对同版同内容省略列表，手动更新与个股证据不受影响',async()=>{
+  const {read,calls,state}=setup();
+  const first=await read(),{signature}=first;
+  assert.match(signature,/^[a-f0-9]{64}$/);
+  calls.length=0;
+  const [same,full]=await Promise.all([read({op:'status',signature}),read()]);
+  assert.deepEqual(same,{unchanged:true,signature,date,revision,decisionId:'d'});
+  assert.deepEqual(calls,['start.status','sx.status','stage.technical']);
+  assert.deepEqual(full,first);
+  assert.deepEqual(await read({op:'refresh',signature}),first);
+  assert.deepEqual((await read({ids:[id],signature})).rows[id].funds,first.rows[0].funds);
+  state.snapshot={...snapshot,decisionId:'new'};
+  assert.equal(await read({signature}),null);
+  const next=await state.service(state.snapshot,{signature});
+  assert.equal(next.decisionId,'new');
+  assert.notEqual(next.signature,signature);
+  assert.deepEqual(next.rows,first.rows);
+});
+
+test('相同时间的资金修正、扫描结果与来源状态独立触发全量更新，恢复后继续条件读取',async()=>{
+  const {read,state}=setup();
+  let {signature}=await read();
+  async function changed(){
+    const data=await read({signature});
+    assert.notEqual(data.signature,signature);
+    signature=data.signature;
+    assert.equal((await read({signature})).unchanged,true);
+    return data;
+  }
+  state.hits=3;
+  assert.equal((await changed()).rows[0].funds.net,3);
+  state.warning='采样不足';
+  assert.equal((await changed()).warning,state.warning);
+  state.busy=true;
+  assert.equal((await changed()).sources.scan.running,true);
+  state.busy=false;
+  assert.equal((await changed()).sources.scan.running,false);
+  state.failure='保存失败';
+  assert.equal((await changed()).sources.scan.error,state.failure);
+  state.failure='';
+  assert.equal((await changed()).sources.scan.error,'');
+  state.scan={...state.scan,groups:[{key:'turtle',codes:[]}]};
+  assert.deepEqual((await changed()).rows[0].patterns,[]);
+  state.broken=true;
+  assert.match((await changed()).sources.start.error,/读取失败/);
+  state.broken=false;
+  assert.equal((await changed()).sources.start.ready,true);
 });
 
 test('手动补缺仅启动未通过核验的维度，重复请求不重启运行中任务',async()=>{

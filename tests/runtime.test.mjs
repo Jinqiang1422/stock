@@ -118,7 +118,29 @@ test('preview handles concurrent bars, invalid input, private APIs and HTML reva
     const origin='http://127.0.0.1:'+port;
     const home=await fetch(origin);
     const html=await home.text();
-    assert.equal(html,await readFile(join(cwd,'index.html'),'utf8'));
+    const offline=await readFile(join(cwd,'index.html'),'utf8');
+    const data=(raw,id)=>JSON.parse(raw.split(`id="${id}">`)[1].split('</script>')[0]);
+    const page=data(html,'snapshot'),full=data(offline,'snapshot');
+    assert.equal(page.viewId,full.viewId);
+    assert.deepEqual(page.picks,full.picks);
+    assert.doesNotMatch(html,/DO_NOT_EXPORT|<script>bad/);
+    assert.ok(!full.files&&!offline.includes('src="/assets/'));
+    const asset=async url=>{
+      const response=await fetch(origin+url);
+      assert.equal(response.status,200);
+      assert.match(response.headers.get('cache-control'),/private.*immutable/);
+      assert.equal(response.headers.get('cross-origin-resource-policy'),'same-origin');
+      const text=await response.text();
+      assert.doesNotMatch(text,/DO_NOT_EXPORT|<script>bad/);
+      return text;
+    };
+    const script=await asset(html.match(/src="(\/assets\/[^" ]+\.js)"/)[1]);
+    assert.ok(offline.includes(script));
+    assert.deepEqual(JSON.parse(await asset(page.files.stocks)),full.stocks);
+    assert.deepEqual(JSON.parse(await asset(page.files.pulse)),full.pulse);
+    assert.deepEqual(JSON.parse(await asset(page.files.backtest)),data(offline,'backtest'));
+    assert.equal((await fetch(origin+'/assets/'+'0'.repeat(64)+'.json')).status,409);
+    assert.equal((await fetch(origin+'/assets/market.json')).status,404);
     const headers={'If-None-Match':home.headers.get('etag')};
     assert.equal((await fetch(origin,{headers})).status,304);
     const bars=await Promise.all(Array.from({length:32},async()=>{
@@ -408,4 +430,30 @@ test('同日失效的研究信号在次日重读时不再参加统计，保留�
     assert.deepEqual(days.map(x=>x.date),[old.date,next.date]);
     assert.equal(evaluate(days,[old,day,next],new Map()).rows.length,0);
   }
+});
+
+test('技术选股前日成交量跟随清单与行情修订，旧版本或坏文件不得沿用',async t=>{
+  const cwd=await fixture(t);
+  const {pathToFileURL}=await import('node:url');
+  const {technicalService}=await import(pathToFileURL(join(cwd,'src/technical-service.mjs')));
+  const day='2026-12-14',date='2026-12-15',id='sh600000',revision='r';
+  const snapshot={date,revision,decisionId:'today',plan:{sessionDates:[day,date]},stocks:[{id,volume:1500,previous:10}]};
+  const previous={date:day,revision:'y1',decisionId:'old'};
+  const file=join(cwd,'data/pulse-'+day+'.json');
+  const writePointer=priorSwing=>writeFile(join(cwd,'data/active.json'),JSON.stringify({date,priorSwing}));
+  const writeQuotes=volume=>writeFile(file,JSON.stringify({...previous,quotes:{[id]:[10,11,1,volume]}}));
+  const service=technicalService({market:()=>snapshot,aistock:async()=>null,
+    strongScan:{request:async()=>({result:{date,revision,rows:[{id,stage:'S2'}],missing:[]}})}});
+  const change=async()=>(await service(snapshot)).rows[0].volumeChange;
+  await writePointer(previous);await writeQuotes(1000);
+  assert.equal(await change(),50);
+  assert.equal(await change(),50);
+  await writePointer({...previous,revision:'y2'});
+  assert.equal(await change(),null);
+  await writePointer(previous);await writeQuotes(1200);
+  assert.equal(await change(),25);
+  await writeFile(file,'invalid');
+  assert.equal(await change(),null);
+  await writeQuotes(1500);
+  assert.equal(await change(),0);
 });

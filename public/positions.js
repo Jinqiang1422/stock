@@ -276,7 +276,7 @@ function observationRow(p){
  return `<tr class="holdingJournal"><td colspan="9"><div class="observeLine">
  <div class="muted">${holdingPeriod(o)}${!d&&o.lastDate?`<small>上次记录 ${o.lastDate}</small>`:''}</div>
  <div class="observeSummary">${summary}${technicalHint(p.id)}</div>
- <div class="observeActions"><a class="link" href="#desk-report-${p.id}">复核证据</a><button class="blue" data-observe="${p.id}">${d?'修改今日观察':o.plan?'记录今日观察':'补写持仓计划'}</button>
+ <div class="observeActions"><a class="link" href="#desk-report-${p.id}">复核证据</a><a class="link" href="#desk-screen-${p.id}">单股条件</a><button class="blue" data-observe="${p.id}">${d?'修改今日观察':o.plan?'记录今日观察':'补写持仓计划'}</button>
  ${o.count?`<button class="muted" data-history="${p.id}">历史 ${o.count}</button>`:''}</div>
  </div></td></tr>`;
 }

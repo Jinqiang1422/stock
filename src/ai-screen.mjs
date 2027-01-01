@@ -7,6 +7,7 @@ import {revision} from './snapshots.mjs';
 
 const horizon=5, lag=horizon+1, training=120, validation=60, lookback=20;
 const historySize=lookback-1+training+lag-1+validation+lag;
+export const replayDays=historySize+59;
 const factors=['归母净利同比','营收同比','滚动市盈率','流通市值','行业领先幅度','当日涨跌','5 日涨跌','20 日涨跌','20 日波动率'];
 const mean=a=>a.length?a.reduce((s,x)=>s+x,0)/a.length:null;
 const dot=(a,b)=>a.reduce((s,x,i)=>s+x*b[i],0);
@@ -132,25 +133,32 @@ export function stableLeaders(rows,model){
   }
   return {ready:true,picks,rejected};
 }
-export function validate(days){
+function trial(days,i){
+  const day=days[i],model=train(days,i);
+  if(!model||!day.examples)return null;
+  const all=ordered(day.rows,model),top=leaders(all);
+  const lowVol=diverse([...all].sort((a,b)=>a.raw[8]-b.raw[8]||a.id.localeCompare(b.id)));
+  // Never replace an unavailable winner with a lower-ranked stock after the fact.
+  if(top.length!==3||![...top,...lowVol].every(r=>Number.isFinite(r.outcome)))return null;
+  const valid=all.filter(r=>Number.isFinite(r.outcome));
+  const ic=rankIC(valid.map(r=>r.score),valid.map(r=>r.outcome));
+  if(ic===null)return null;
+  const stable=stableLeaders(all,model).picks;
+  const comparable=stable.length===3&&stable.every(r=>Number.isFinite(r.outcome));
+  return {date:day.date,entry:days[i+1].date,exit:days[i+lag].date,ic,
+    stable:comparable?mean(stable.map(r=>r.outcome)):null,stableIds:stable.map(r=>r.id),
+    top:mean(top.map(r=>r.outcome)),pool:mean(valid.map(r=>r.outcome)),lowVol:mean(lowVol.map(r=>r.outcome)),
+    benchmark:100*(days[i+lag].close/days[i+1].close-1),size:valid.length,
+    ids:top.map(r=>r.id)};
+}
+export function validate(days,prior=new Map()){
   const trials=[],groups=Array.from({length:horizon},()=>[]);
-  for(let i=Math.max(0,days.length-lag-validation);i<days.length-lag;i++){
-    const day=days[i],model=train(days,i);
-    if(!model||!day.examples)continue;
-    const all=ordered(day.rows,model),top=leaders(all);
-    const lowVol=diverse([...all].sort((a,b)=>a.raw[8]-b.raw[8]||a.id.localeCompare(b.id)));
-    // Never replace an unavailable winner with a lower-ranked stock after the fact.
-    if(top.length!==3||![...top,...lowVol].every(r=>Number.isFinite(r.outcome)))continue;
-    const valid=all.filter(r=>Number.isFinite(r.outcome));
-    const ic=rankIC(valid.map(r=>r.score),valid.map(r=>r.outcome));
-    if(ic===null)continue;
-    const stable=stableLeaders(all,model).picks;
-    const comparable=stable.length===3&&stable.every(r=>Number.isFinite(r.outcome));
-    trials.push({date:day.date,entry:days[i+1].date,exit:days[i+lag].date,ic,
-      stable:comparable?mean(stable.map(r=>r.outcome)):null,stableIds:stable.map(r=>r.id),
-      top:mean(top.map(r=>r.outcome)),pool:mean(valid.map(r=>r.outcome)),lowVol:mean(lowVol.map(r=>r.outcome)),
-      benchmark:100*(days[i+lag].close/days[i+1].close-1),size:valid.length,
-      ids:top.map(r=>r.id)});
+  const last=days.length-lag-1;
+  for(let i=Math.max(0,last+1-validation);i<=last;i++){
+    const result=prior.has(i)?prior.get(i):trial(days,i);
+    if(i<last)prior.set(i,result);
+    if(!result)continue;
+    trials.push(result);
     // Use the original session index, including skipped signals, to keep windows disjoint within each group.
     groups[(days.length-lag-1-i)%horizon].push(trials.at(-1));
   }
@@ -173,37 +181,50 @@ export function validate(days){
 
 async function inputs(date,fill){
   if(fill){
-    const calendar=await sessions(date,historySize+59);
+    const calendar=await sessions(date,replayDays);
     await loadReports(calendar[lookback-1].date,date);
     for(const d of calendar.slice(-historySize))await valuations(d.date);
   }
-  const calendar=(await readReplay('benchmark-'+date)).slice(-historySize-59);
-  if(calendar.length!==historySize+59||calendar.at(-1).date!==date||calendar.some((d,i)=>
+  const file=pathTo('data/replay/benchmark-'+date+'.gz');
+  const stamp=await revision([file]);
+  const calendar=(await readReplay('benchmark-'+date)).slice(-replayDays);
+  if(calendar.length!==replayDays||calendar.at(-1).date!==date||calendar.some((d,i)=>
     !Number.isFinite(d.close)||d.close<=0||(i&&calendar[i-1].date>=d.date)))throw Error('基准日期或覆盖不足');
-  return calendar;
+  return {calendar,file,stamp};
 }
-async function build(date,calendar,section){
-  const reports=await loadReports(calendar[lookback-1].date,date,true,readReplay);
-  const days=[],window=[];
-  for(let i=59;i<calendar.length;i++){
-    const d=calendar[i],values=d.date===date&&section?section:await readReplay('values-'+d.date);
-    const changes=new Map(),seen=new Set();
-    for(const v of values){
-      if(!v.TRADE_DATE.startsWith(d.date)||seen.has(v.SECURITY_CODE))throw Error('历史截面日期或代码异常');
-      seen.add(v.SECURITY_CODE);
-      if(v.CLOSE_PRICE>0)changes.set(v.SECURITY_CODE,v.CHANGE_RATE);
-    }
-    if(changes.size<4000)throw Error('历史截面覆盖不足');
-    window.push(changes);
-    if(window.length>lookback)window.shift();
-    if(window.length<lookback)continue;
-    const {pool}=shortlistForDate(d.date,values,reports,calendar.slice(i-59,i+1).map(s=>s.close));
-    days.push({...d,rows:features(pool,window)});
-    if(days.length>lag)label(days.at(-lag-1),window.slice(-lag));
+function appendDay({days,window,reports},calendar,i,values){
+  const d=calendar[i];
+  const changes=new Map(),seen=new Set();
+  for(const v of values){
+    if(!v.TRADE_DATE.startsWith(d.date)||seen.has(v.SECURITY_CODE))throw Error('历史截面日期或代码异常');
+    seen.add(v.SECURITY_CODE);
+    if(v.CLOSE_PRICE>0)changes.set(v.SECURITY_CODE,v.CHANGE_RATE);
   }
+  if(changes.size<4000)throw Error('历史截面覆盖不足');
+  window.push(changes);
+  if(window.length>lookback)window.shift();
+  if(window.length<lookback)return;
+  const {pool}=shortlistForDate(d.date,values,reports,calendar.slice(i-59,i+1).map(s=>s.close));
+  days.push({...d,rows:features(pool,window)});
+  if(days.length>lag)label(days.at(-lag-1),window.slice(-lag));
+}
+async function prepareHistory(date,calendar){
+  const reports=await loadReports(calendar[lookback-1].date,date,true,readReplay);
+  const history={reports,days:[],window:[],trials:new Map()};
+  for(let i=59;i<calendar.length-1;i++){
+    appendDay(history,calendar,i,await readReplay('values-'+calendar[i].date));
+  }
+  return history;
+}
+function fitClose(history,calendar,section){
+  const days=history.days.slice(),window=history.window.slice();
+  // Only this previously unlabelled day acquires an outcome from today's close.
+  const mature=days.at(-lag);
+  days[days.length-lag]={...mature,rows:mature.rows.map(row=>({...row}))};
+  appendDay({days,window,reports:history.reports},calendar,calendar.length-1,section);
   const model=train(days,days.length-1);
   if(!model)throw Error('有效训练日不足 80 天');
-  return {model,validation:validate(days),rows:ordered(days.at(-1).rows,model)};
+  return {model,validation:validate(days,history.trials),rows:ordered(days.at(-1).rows,model)};
 }
 
 export function observation(snapshot,{rows,model,validation}){
@@ -249,12 +270,15 @@ export function observation(snapshot,{rows,model,validation}){
 }
 
 const fitFile=pathTo('data/ai-fit.json');
-async function signature(date,calendar,version){
-  const keys=['benchmark-'+date,...calendar.slice(59).filter(d=>!version||d.date!==date).map(d=>'values-'+d.date),
+const sources=['ai-screen','strategy','fundamentals','history','model','rules','risk','storage','snapshots','calendar']
+  .map(name=>pathTo('src/'+name+'.mjs'));
+async function historyKey(date,calendar,unified){
+  const keys=['benchmark-'+date,...calendar.slice(59).filter(d=>!unified||d.date!==date).map(d=>'values-'+d.date),
     ...reportKeys(calendar[lookback-1].date,date).map(r=>r.key)];
-  const files=[...keys.map(k=>pathTo('data/replay/'+k+'.gz')),
-    ...['ai-screen','strategy','fundamentals','history','model','rules','risk','storage'].map(name=>pathTo('src/'+name+'.mjs'))];
-  return digest([date,version,calendar,await revision(files)]);
+  const files=keys.map(k=>pathTo('data/replay/'+k+'.gz'));
+  const [source,history]=await Promise.all([revision(sources),revision(files)]);
+  if(workerData?.aiScreen&&workerData.source!==source)throw Error('训练代码已更新');
+  return digest([date,unified,calendar,source,history]);
 }
 
 // Only the public-data fit is persisted. Apply quote, liquidity and notice checks on every request.
@@ -270,42 +294,89 @@ export async function reuseFit(file,key,trainFit,verify){
   return fit;
 }
 
-// Decompress and train off the main thread to keep intraday monitoring responsive.
 if(!isMainThread&&workerData?.aiScreen){
-  const {date,fill,section,version}=workerData;
-  try{
-    const calendar=await inputs(date,fill);
-    const verify=()=>signature(date,calendar,version);
-    const key=await verify();
-    const result=await reuseFit(fitFile,key,()=>build(date,calendar,section),verify);
-    parentPort.postMessage({result,key,calendar});
-  }catch(e){parentPort.postMessage({problem:e.code==='ENOENT'?'本机历史不连续，需要补齐行情及财报。':'历史数据不足或校验未通过，请核对行情和财报。'})}
+  let history,previous;
+  parentPort.on('message',async ({date,fill,changes,version})=>{
+    try{
+      const section=changes?changes.map((row,i)=>row??previous[i]):null;
+      const {calendar,file,stamp:before}=await inputs(date,fill);
+      const stamp=()=>historyKey(date,calendar,!!section);
+      const prefix=await stamp(),key=digest([prefix,version]);
+      if(await revision([file])!==before)throw Error('基准已变化');
+      const verify=async()=>digest([await stamp(),version]);
+      const result=await reuseFit(fitFile,key,async()=>{
+        if(history?.prefix!==prefix){
+          history=null;
+          history={prefix,...await prepareHistory(date,calendar)};
+        }
+        return fitClose(history,calendar,section??await readReplay('values-'+date));
+      },verify);
+      previous=section;
+      parentPort.postMessage({result,prefix,calendar});
+    }catch(e){
+      history=null;
+      parentPort.postMessage({problem:e.code==='ENOENT'?'本机历史不连续，需要补齐行情及财报。':'历史数据不足或校验未通过，请核对行情和财报。'});
+    }
+  });
 }
-let cached;
+let worker,idle,cached,queue=Promise.resolve();
+function runFit(input,source){
+  clearTimeout(idle);
+  if(!worker){
+    const thread=new Worker(new URL(import.meta.url),{workerData:{aiScreen:true,source},execArgv:[]});
+    thread.once('exit',()=>{if(worker===thread)worker=null});
+    worker=thread;
+  }
+  const thread=worker;
+  thread.ref();
+  return new Promise((resolve,reject)=>{
+    function failed(){finish({problem:'本机模型运行失败'})}
+    function finish(message){
+      thread.off('error',failed).off('exit',failed).off('message',finish);
+      if(message.problem){
+        worker=null;
+        void thread.terminate();
+        reject(Error(message.problem));
+        return;
+      }
+      thread.unref();
+      idle=setTimeout(()=>{
+        if(worker===thread){worker=null;void thread.terminate()}
+      },30*60000).unref();
+      resolve(message);
+    }
+    thread.once('error',failed).once('exit',failed).once('message',finish);
+    try{thread.postMessage(input)}catch{failed()}
+  });
+}
 async function loadFit(snapshot,fill){
   const {date}=snapshot,version=snapshot.unified?(snapshot.revision??snapshot.updated):null;
-  if(!fill&&cached?.date===date){
-    const {key,calendar,result}=cached;
-    const current=await signature(date,calendar,version).catch(()=>null);
-    if(current===key)return result;
+  if(!fill&&cached?.date===date&&cached.version===version){
+    const {prefix,calendar,result}=cached;
+    const current=await historyKey(date,calendar,!!snapshot.unified).catch(()=>null);
+    if(current===prefix)return result;
   }
-  const section=snapshot.unified?snapshot.stocks.map(s=>({
-    SECURITY_CODE:s.id.slice(2),SECURITY_NAME_ABBR:s.name,TRADE_DATE:date,BOARD_NAME:s.sector,
-    CLOSE_PRICE:s.close,CHANGE_RATE:s.pct,PE_TTM:s.pe,FREE_SHARES_A:s.shares
-  })):null;
-  const msg=await new Promise((resolve,reject)=>{
-    const worker=new Worker(new URL(import.meta.url),{workerData:{aiScreen:true,date,fill,section,version},execArgv:[]});
-    worker.once('message',m=>m.result?resolve(m):reject(Error(m.problem)));
-    worker.once('error',()=>reject(Error('本机模型运行失败')));
-    worker.once('exit',()=>reject(Error('模型任务已退出')));
+  const source=await revision(sources);
+  if(worker&&source!==cached?.source){void worker.terminate();worker=null}
+  const previous=worker&&cached?.date===date?cached.stocks:null;
+  const stocks=snapshot.unified?snapshot.stocks:null;
+  const changes=stocks?.map((s,i)=>{
+    const p=previous?.[i];
+    if(p&&p.id===s.id&&p.name===s.name&&p.sector===s.sector&&p.close===s.close&&
+       p.pct===s.pct&&p.pe===s.pe&&p.shares===s.shares)return null;
+    return {SECURITY_CODE:s.id.slice(2),SECURITY_NAME_ABBR:s.name,TRADE_DATE:date,BOARD_NAME:s.sector,
+      CLOSE_PRICE:s.close,CHANGE_RATE:s.pct,PE_TTM:s.pe,FREE_SHARES_A:s.shares};
   });
-  cached={date,...msg};
+  const msg=await runFit({date,fill,changes,version},source);
+  cached={date,version,source,stocks,...msg};
   return msg.result;
 }
 const pending=new WeakMap();
 export async function aiScreen(snapshot,fill=false){
   if(!pending.has(snapshot)){
-    pending.set(snapshot,loadFit(snapshot,fill).finally(()=>pending.delete(snapshot)));
+    const job=queue.then(()=>loadFit(snapshot,fill)).finally(()=>pending.delete(snapshot));
+    queue=job.then(()=>{},()=>{});
+    pending.set(snapshot,job);
   }
   return observation(snapshot,await pending.get(snapshot));
 }

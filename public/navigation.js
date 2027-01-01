@@ -1,25 +1,25 @@
 const {openResearchMenu,selectPage,distribution,homeOverview,breadthPanel}=(()=>{
 const sections=[
   ['home','今日',[
-    ['概览',{home:'概览'}],
+    ['概览',{home:'概览','desk-health':'数据检查','desk-channels':'通知与命令'}],
     ['市场观察',{pulse:'市场与行业','desk-heat':'热点与情绪','desk-world':'全球与 ETF'}],
     ['主力资金',{flow:'主力资金'}],
-    ['资讯简报',{'desk-news':'事件情报','desk-brief':'研究简报'}]
+    ['资讯简报',{'desk-news':'事件情报','desk-brief':'研究简报','desk-feeds':'财经资讯'}]
   ]],
   ['picks','选股',[
     ['每日精选',{picks:'交易计划','desk-review':'入选复盘'}],
     ['技术选股',{technical:'技术选股'}],
-    ['条件选股',{ai:'AI 选股','desk-growth':'成长掘金'}],
+    ['条件选股',{ai:'AI 选股','desk-growth':'成长掘金','desk-screen':'多策略选股'}],
     ['X 观察',{serenity:'X 观察'}],
-    ['策略复盘',{test:'策略回测','desk-history':'信号与策略'}]
+    ['策略复盘',{test:'策略回测','desk-history':'信号与策略','desk-decisions':'决策跟踪','desk-rotation':'ETF 轮动'}]
   ]],
   ['watch','自选',[
     ['自选管理',{watch:'自选股','desk-imports':'批量导入'}],
-    ['个股投研',{lab:'财报与公告','desk-report':'决策报告','desk-chat':'问股助手'}],
-    ['盯盘预警',{radar:'自动盯盘','desk-alerts':'智能预警'}]
+    ['个股投研',{lab:'财报与公告','desk-report':'决策报告','desk-chat':'问股助手','desk-chips':'筹码与资金','desk-deep':'深度与历史'}],
+    ['盯盘预警',{radar:'自动盯盘','desk-alerts':'智能预警','desk-alarms':'批量预警'}]
   ]],
   ['holdings','持仓',[
-    ['我的持仓',{holdings:'我的持仓'}],
+    ['我的持仓',{holdings:'我的持仓','desk-accounts':'资金账户'}],
     ['组合风险',{'desk-risk':'组合风险与逻辑复核'}]
   ]]
 ];
@@ -72,16 +72,16 @@ function selectPage(){
   modes.innerHTML=modes.hidden?'':views.map(([key,text])=>link(key,text,key===page,id)).join('');
   return {page,id,title};
 }
-function distribution(stocks){
+function distribution(changes){
   const bins=Array(9).fill(0);
-  for(const {pct:x,volume} of stocks){
-    if(!(volume>0)||!Number.isFinite(x))continue;
+  for(const x of changes){
+    if(!Number.isFinite(x))continue;
     const a=Math.abs(x);
     bins[4+Math.sign(x)*(a>=5?4:a>=3?3:a>=1?2:1)]++;
   }
   return bins;
 }
-const breadthBins=distribution(db.stocks);
+const breadthBins=distribution(db.changes??db.stocks.filter(s=>s.volume>0).map(s=>s.pct));
 function homeOverview(compact=false){
   const r=db.strategy,picked=db.picks.length,stale=old();
   const title=stale?'计划已过期':r.problem||db.incomplete?'数据待核验':!r.cap?'暂停新增仓位':!picked?'暂无合格标的':`入选 ${picked} 只股票`;
@@ -135,7 +135,7 @@ function technicalRoute(){
   return technicalLinks.get(key)??(technicalTools.has(key)?[key]:[]);
 }
 function activeTechnicalTool(){return technicalRoute()[0]}
-function mountTechnicalTools(){
+async function mountTechnicalTools(){
   detailController?.abort();
   const el=$('#technical-tools'),[tool,tab]=technicalRoute();
   const links=[...technicalTools].map(([key,[label]])=>
@@ -146,6 +146,11 @@ function mountTechnicalTools(){
   if(!tool)return;
   detailController=new AbortController();
   const [label,open]=technicalTools.get(tool);
-  $('#technical-detail').setAttribute('aria-label',label);
-  open(detailController.signal,tab);
+  const panel=$('#technical-detail'),{signal}=detailController;
+  panel.setAttribute('aria-label',label);
+  if(db.files?.stocks){
+    panel.textContent='正在读取股票列表…';
+    try{await loadPart('stocks')}catch{panel.textContent='股票列表读取失败，请刷新页面。';return}
+  }
+  if(!signal.aborted)open(signal,tab);
 }

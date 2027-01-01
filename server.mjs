@@ -1,6 +1,8 @@
+import {dsaApi} from './src/dsa/api.mjs';
+import {createCodex} from './src/codex.mjs';
 import {current} from './src/publication.mjs';
 import {closeReadyAt,tradingDay} from './src/calendar.mjs';
-import {publish,pageFor,bookRevision} from './src/dashboard.mjs';
+import {publish,webPageFor,bookRevision} from './src/dashboard.mjs';
 import {requestCache,revision,refreshQueue} from './src/snapshots.mjs';
 import {createFlowMonitor,createQuoteService} from './src/flow.mjs';
 import {access} from 'node:fs/promises';
@@ -44,7 +46,7 @@ if(build){
 }else{
   const preview=process.argv.includes('--preview');
   const port=Number(process.env.PORT||5188);
-  const {get,post,listen}=localServer({port,state,pageFor});
+  const {get,post,listen}=localServer({port,state,pageFor:webPageFor});
   const {storage,notify,bound,deliver}=await notifications({post,preview,market});
   const flow=preview?null:await createFlowMonitor({stocks:()=>market().stocks,universeDate:()=>market().date,universeRevision:()=>market().revision});
   const getQuotes=createQuoteService({live:()=>flow?.live()??{}});
@@ -56,7 +58,9 @@ if(build){
     if(market().date===day)await deliver();
     return market();
   }});
-  const {sequoia,automation,studio,aistock,strongScan}=await researchApi({...common,monitor});
+  const codex=createCodex();
+  const {sequoia,automation,studio,aistock,strongScan}=await researchApi({...common,monitor,codex});
+  dsaApi({...common,state,monitor,studio,codex,health});
   marketApi({post,get,market,check,deliver,loadBars,install,flow,sequoia,aistock,health});
   listen();
   // Only the background job, never a page request, consumes external CLI updates.

@@ -1,18 +1,20 @@
 import {createTechnical} from './technical.mjs';
 import {requestCache,revision} from './snapshots.mjs';
 import {publishedSwing} from './publication.mjs';
-import {readJson} from './storage.mjs';
+import {digest,readJson} from './storage.mjs';
 import {pathTo} from './runtime.mjs';
 
 async function previousQuotes(snapshot,cache){
   const days=snapshot.plan?.sessionDates;
   if(!days?.length||days.at(-1)!==snapshot.date||days.length<2)return null;
   const day=days.at(-2),file=pathTo('data/pulse-'+day+'.json');
-  const prior=await publishedSwing(snapshot.date);
-  if(prior?.date!==day||!prior.revision||!prior.decisionId)return null;
-  const key=prior.decisionId+await revision([file]);
-  return cache(key,async()=>{
+  const version=()=>revision([pathTo('data/active.json'),pathTo('data/previous.json'),file],true);
+  const stamp=await version();
+  return cache(snapshot.date+stamp,async()=>{
+    const prior=await publishedSwing(snapshot.date);
+    if(prior?.date!==day||!prior.revision||!prior.decisionId)throw Error('缺少上一交易日版本');
     const p=await readJson(file);
+    if(await version()!==stamp)throw Error('上期行情已更新');
     return p.date===day&&p.revision===prior.revision&&p.decisionId===prior.decisionId?p.quotes:null;
   });
 }
@@ -74,13 +76,16 @@ export function technicalService({market,strongScan,sequoia,aistock,flow,preview
     }
     return next;
   }
-  return async (snapshot,{ids,op}={})=>{
+  return async (snapshot,{ids,op,signature}={})=>{
     const result=op==='refresh'&&!preview?await updates(snapshot,()=>refresh(snapshot)):
       await reads(snapshot,()=>load(snapshot));
     if(!result||snapshot!==market())return null;
     const {index,sources}=result,book=flow?.forClose(snapshot.date);
-    const data=ids?{...index.evidence(new Set(ids),book),startMissing:sources.start.missing.filter(id=>ids.includes(id))}:
-      {...index.list(book),sources,preview:!!preview};
-    return {...data,revision:snapshot.revision,decisionId:snapshot.decisionId};
+    const version={revision:snapshot.revision,decisionId:snapshot.decisionId};
+    if(ids)return {...index.evidence(new Set(ids),book),startMissing:sources.start.missing.filter(id=>ids.includes(id)),...version};
+    const data={...index.list(book),sources,preview:!!preview,...version};
+    const next=digest(data);
+    if(op!=='refresh'&&signature===next)return {unchanged:true,signature,date:data.date,...version};
+    return {...data,signature:next};
   };
 }

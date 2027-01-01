@@ -12,11 +12,37 @@ const base='http://127.0.0.1:'+(process.env.PORT||5188)+'/';
     p.on('pageerror',e=>errors.push(e.message));
     p.setDefaultTimeout(6000);
     await p.route('**/api/**',r=>r.fulfill({status:503,json:{problem:'测试隔离本机账户'}}));
+    const requests=[];
+    p.on('request',req=>{if(req.url().endsWith('.json'))requests.push(new URL(req.url()).pathname)});
     await p.goto(base);
     const nav=p.locator('#mainNav');
     const link=key=>nav.locator('a[href="#'+key+'"]');
     assert.deepEqual(await nav.locator('a').allTextContents(),['今日','选股','自选','持仓']);
     assert.equal(await p.locator('#theme,#shortcuts').count(),0);
+    const files=await p.evaluate(()=>db.files);
+    assert.deepEqual(requests,[]);
+    const release=Promise.withResolvers();
+    await p.route('**'+files.stocks,async route=>{
+      if(requests.length===1)return route.fulfill({status:409,body:'{}'});
+      await release.promise;await route.continue();
+    });
+    await link('watch').click();
+    await p.getByRole('button',{name:'刷新页面'}).waitFor();
+    await link('picks').click();
+    await p.locator('.pick-summary').waitFor();
+    await link('watch').click();
+    await p.getByText('正在读取本期数据…').waitFor();
+    await link('home').click();
+    await p.locator('.breadth').waitFor();
+    await p.fill('#query','贵州');
+    await p.fill('#query','600519');
+    release.resolve();
+    await p.locator('#results [data-id="sh600519"]').first().waitFor();
+    assert.deepEqual(requests,[files.stocks,files.stocks]);
+    await p.locator('.breadth').waitFor();
+    await p.fill('#query','贵州茅台');
+    await p.locator('#results [data-id="sh600519"]').first().waitFor();
+    await p.keyboard.press('Escape');
     const observed=await p.evaluate(()=>{
       const rows=db.stocks.filter(s=>s.volume>0&&Number.isFinite(s.pct));
       const bars=Array.from(document.querySelectorAll('.breadth-bars strong'),el=>Number(el.textContent));
@@ -28,13 +54,15 @@ const base='http://127.0.0.1:'+(process.env.PORT||5188)+'/';
     await p.waitForSelector('#sectionNav a[href="#picks"][aria-current]');
     await p.click('#sectionNav a[href="#test"]');
     await p.waitForURL('**/#test');
+    await p.locator('.backtest').waitFor();
+    assert.deepEqual(requests,[files.stocks,files.stocks,files.backtest]);
     await p.goBack();await p.waitForSelector('#sectionNav a[href="#picks"][aria-current]');
     await p.goForward();await p.waitForSelector('#sectionNav a[href="#test"][aria-current]');
     const groups={
-      home:[['home'],['pulse','desk-heat','desk-world'],['flow'],['desk-news','desk-brief']],
-      picks:[['picks','desk-review'],['technical'],['ai','desk-growth'],['serenity'],['test','desk-history']],
-      watch:[['watch','desk-imports'],['lab','desk-report','desk-chat'],['radar','desk-alerts']],
-      holdings:[['holdings'],['desk-risk']]
+      home:[['home','desk-health','desk-channels'],['pulse','desk-heat','desk-world'],['flow'],['desk-news','desk-brief','desk-feeds']],
+      picks:[['picks','desk-review'],['technical'],['ai','desk-growth','desk-screen'],['serenity'],['test','desk-history','desk-decisions','desk-rotation']],
+      watch:[['watch','desk-imports'],['lab','desk-report','desk-chat','desk-chips','desk-deep'],['radar','desk-alerts','desk-alarms']],
+      holdings:[['holdings','desk-accounts'],['desk-risk']]
     };
     const labels={
       home:['概览','市场观察','主力资金','资讯简报'],
@@ -58,7 +86,13 @@ const base='http://127.0.0.1:'+(process.env.PORT||5188)+'/';
     }
     await link('watch').click();await p.click('#sectionNav a[href="#radar"]');
     await p.waitForSelector('#thresholdForm');
-    await p.goto(base+'#lab-sh600519');
+    await p.route('**'+files.pulse,r=>r.fulfill({status:409,body:'{}'}),{times:1});
+    await p.fill('#query','600519');
+    await p.click('#results [data-action="stock"][data-id="sh600519"]');
+    await p.click('#modal [data-action="study"]');
+    await p.getByRole('button',{name:'刷新页面'}).click();
+    await p.waitForURL('**/#lab-sh600519');
+    await p.locator('#studyEvidence').waitFor();
     await p.locator('#viewNav').getByRole('link',{name:'决策报告'}).click();
     await p.waitForURL('**/#desk-report-sh600519');
     await p.locator('#sectionNav').getByRole('link',{name:'盯盘预警'}).click();

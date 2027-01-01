@@ -25,7 +25,7 @@ function flowTable(rows,closing=false){
     const trend=closing?[]:r.trend.slice(r.trend.lastIndexOf(null)+1);
     const line=trend.length>1?spark(trend,'flow-'+id):'—';
     const title=esc(r.name)+'<small>'+code(id)+'</small>';
-    const symbol=lookup[id]?`<button data-action="stock" data-id="${id}" title="查看最近收盘资料">${title}</button>`:title;
+    const symbol=lookup[id]?`<button data-action="stock" data-id="${id}" title="查看最近收盘资料">${title}</button> <a class="link" href="#desk-screen-${id}">核验</a>`:title;
     return `<tr><td><strong>${r.rank??'—'}</strong><small>${move}</small></td><td>${symbol}</td>
       <td class="${flowField==='inflow'?'flow-amount':''}">${flowMoney(q?.inflow)}</td><td class="${color(q?.net)} ${flowField==='net'?'flow-amount':''}">${flowMoney(q?.net)}</td>
       <td>${q?fix(q.price)+'<small class="'+color(q.pct)+'">'+pct(q.pct)+'</small>':'—'}</td>

@@ -46,7 +46,7 @@ const base='http://127.0.0.1:'+process.env.PORT+'/';
     await menu.focus();await page.keyboard.press('Enter');
     const directory=page.getByRole('dialog');
     const tools=await directory.getByRole('link').evaluateAll(links=>links.map(a=>a.hash.split('-')[1]));
-    assert.deepEqual(tools.sort(),'heat news world brief review report growth history alerts chat imports risk'.split(' ').sort());
+    assert.deepEqual(tools.sort(),'heat news world brief review report growth history alerts chat imports risk accounts alarms channels chips decisions deep feeds health rotation screen'.split(' ').sort());
     await page.keyboard.press('Escape');
     const other=await page.evaluate(id=>db.stocks.find(s=>s.id!==id).id,stock.id);
     await go('chat-'+other,'未检测到可用的 Codex');

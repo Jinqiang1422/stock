@@ -14,7 +14,25 @@ async function studioPage({key,title,id}){
   const el=$('#deskBody');
   if(!lookup[id]){el.innerHTML=dCard('股票不在当前快照中','<a class="link" href="#desk-'+key+'">重新选择股票</a>');return}
   if(!online){el.innerHTML=dCard('联网研究台',dNote('离线文件无法连接 Codex 和本机账本。请先运行「启动看板.cmd」，再打开当前页面。')+'<a class="link" href="http://127.0.0.1:5188/#desk-'+key+'-'+id+'">打开本机看板 →</a>');return}
-  try{await deskPages[key](el,id,key)}catch(e){dError(el,e)}
+  const signal=deskSession.signal;
+  try{
+    if(Object.hasOwn(deskPages,key)){
+      await deskPages[key](el,id,key);
+      if(['report','news'].includes(key))el.insertAdjacentHTML('afterbegin',researchLinks(id));
+      if(['world','news'].includes(key))el.insertAdjacentHTML('beforeend','<a class="link" href="#desk-feeds">财经资讯与宏观日历 →</a>');
+      return;
+    }
+    const url=db.researchModules?.[key];
+    if(!url)throw Error('此模块未安装');
+    const {default:show}=await import(url);
+    if(signal.aborted)return;
+    el.classList.add('dsa');
+    const call=(op,params={})=>api('dsa',{...params,group:key,op},signal);
+    await show({el,id,call,signal,db,lookup,saved,esc,code,name,notice,dCard,dTable,dNote,dMetrics,dPct,dSymbol,deskStock,fix,pct});
+  }catch(e){
+    if(signal.aborted)return;
+    dError(el,e);const retry=document.createElement('button');retry.textContent='重试';retry.className='link';retry.onclick=render;el.append(retry);
+  }
 }
 function dSymbol(root,id,key){
   root.innerHTML=`<form class="d-form"><input aria-label="研究股票" placeholder="名称或代码" value="${code(id)}" autocomplete="off" maxlength="18" required><button class="primary">查询</button>${[...new Set([...db.picks,...saved])].filter(v=>v!==id).slice(0,5).map(v=>`<a class="link" href="#desk-${key}-${v}">${name(v)}</a>`).join('')}</form>`;

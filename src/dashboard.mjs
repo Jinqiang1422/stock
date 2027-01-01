@@ -1,3 +1,4 @@
+import {groups as researchGroups} from './dsa/api.mjs';
 import {readFile} from 'node:fs/promises';
 import {revision,pageCache} from './snapshots.mjs';
 import {pulseArchive,pulseSnapshot} from './pulse-store.mjs';
@@ -30,7 +31,8 @@ export async function localTest(date){
 
 const scripts=['pulse','flow','sequoia','serenity','ai-screen','strong-start','aistock4a','technical','navigation','app','positions','research','imports','studio','live'];
 const assets=['index.html','style.css',...scripts.map(s=>s+'.js')].map(f=>'public/'+f);
-const sources=assets.map(pathTo);
+const modules=researchGroups.map(g=>'public/dsa/'+g+'.js');
+const sources=[...assets,...modules].map(pathTo);
 const json=value=>JSON.stringify(value).replaceAll('<','\\u003c');
 
 async function reviewFor(book){
@@ -81,12 +83,32 @@ export async function prepareView(snapshot){
   return view;
 }
 
-async function render(snapshot){
+async function render(snapshot,asset){
   const [html,css,...js]=await Promise.all(assets.map(raw));
   const parts={CSS:css,...snapshot.payload,JS:js.join('\n')};
+  parts.JS=`(()=>{ 'use strict';\n${parts.JS}\nroute();\n})();`;
+  if(asset){
+    const page=JSON.parse(parts.DATA),{stocks,pulse,strategy,picks}=page;
+    const visible=new Set([...picks,...(strategy.originalPicks??[]),...(strategy.robustPicks??[])]);
+    page.researchModules=Object.fromEntries(await Promise.all(modules.map(async(file,i)=>{
+      const body=await raw(file).catch(()=>null);
+      return [researchGroups[i],body?asset('export default '+body,'js'):null];
+    })));
+    page.files={stocks:asset(json(stocks)),pulse:asset(json(pulse)),backtest:asset(parts.TEST)};
+    page.changes=stocks.filter(s=>s[5]>0).map(s=>s[3]);
+    page.stocks=stocks.filter(([id],i)=>!i||visible.has(id));
+    page.pulse={...pulse,sectors:pulse.sectors.map(({name,excess,leaders})=>({
+      name,excess,leaders:leaders.filter(s=>visible.has(s.id))
+    })).filter((g,i)=>i<3||g.leaders.length)};
+    parts.DATA=json(page);
+    parts.TEST='null';
+    const url=asset(parts.JS,'js');
+    parts.JS=`<script src="${url}" onerror="document.getElementById('content').textContent='页面资源已更新或读取失败，请刷新。'"></script>`;
+  }else parts.JS=`<script>${parts.JS}</script>`;
   return html.replace(/\/\*(CSS|DATA|TEST|JS)\*\//g,(_,key)=>parts[key]);
 }
-export const pageFor=pageCache(sources,render,250);
+export const pageFor=pageCache(sources,snapshot=>render(snapshot),250);
+export const webPageFor=pageCache(sources,render,250);
 
 export async function publish(snapshot,expected){
   const data=await prepareView(snapshot);

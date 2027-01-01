@@ -38,7 +38,11 @@ export async function revision(files,optional=false){
   })));
 }
 
-// Only the public HTML is shared. The JSON APIs always execute their own handlers.
+function packed(body){
+  const html=Buffer.from(body);
+  const hash=createHash('sha256').update(html).digest('hex');
+  return {html,etag:'W/"'+hash+'"',hash};
+}
 export function pageCache(files,render,checkMs=0){
   let current,checking;
   return function page(snapshot,force=false){
@@ -54,10 +58,15 @@ export function pageCache(files,render,checkMs=0){
     if(current?.key===key)current.until=performance.now()+checkMs;
     if(!force&&current?.key===key&&current.snapshot===snapshot)return current.value;
     const value=(async()=>{
-      const html=Buffer.from(await render(snapshot));
-      const gzip=await compress(html,{level:3});
-      const etag='W/"'+createHash('sha256').update(html).digest('base64url')+'"';
-      return {html,gzip,etag};
+      const assets=new Map();
+      const asset=(body,extension='json')=>{
+        const item=packed(body),url=`/assets/${item.hash}.${extension}`;
+        assets.set(url,item);
+        return url;
+      };
+      const page=packed(await render(snapshot,asset));
+      await Promise.all([page,...assets.values()].map(async item=>{item.gzip=await compress(item.html,{level:3})}));
+      return {...page,assets};
     })();
     current={snapshot,key,value,until:performance.now()+checkMs};
     try{return await value}

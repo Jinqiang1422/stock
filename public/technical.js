@@ -68,7 +68,7 @@ function row(r,data,open){
       <div><b>强势启动 · ${esc(startup)}</b>${start?`<p>${esc(start.reason)}</p><p>${stamp(start.startDate)} 成交量 / 前 5 日均量　${strongRatio(start.startRatio)}</p>
         <p>启动高点 ${numberText(start.startHigh)} · MA5 ${numberText(start.ma5)} · MA10 ${numberText(start.ma10)}</p>`:''}</div>
       <div><b>技术形态 · ${data.sources.scan.ready?stamp(data.scanDate):'待核验'}</b><p>${pattern}${data.scanPartial&&patterns?.length?' · 其余部分待核验':''}</p>
-        <p>资金采样 ${funds?data.samples+' 次 · 截至 '+stamp(data.flowAt):'待核验'}</p>${stock?`<button class="link" data-action="study" data-id="${esc(id)}">个股投研 ${ico('arrow',14)}</button>`:''}</div>
+        <p>资金采样 ${funds?data.samples+' 次 · 截至 '+stamp(data.flowAt):'待核验'}</p>${stock?`<button class="link" data-action="study" data-id="${esc(id)}">个股投研 ${ico('arrow',14)}</button>${researchLinks(id)}`:''}</div>
     </div>
   </article>`;
 }
@@ -93,7 +93,7 @@ function renderTechnical(id){
   const controller=new AbortController(),{signal}=controller;
   const tabs=all('[data-tech-filter]');
   if(id)search.value=code(id);
-  let result,active='all',limit=40,timer,pending=false,again=false;
+  let result,signature,active='all',limit=40,timer,pending=false,queued;
   function show(){
     const query=search.value.trim().toLowerCase();
     const matched=result.rows.filter(r=>!query||[r.id,lookup[r.id]?.name,industry(r),r.focus?.industry,r.industry].join(' ').toLowerCase().includes(query));
@@ -127,15 +127,17 @@ function renderTechnical(id){
     detail.hidden=!detail.hidden;
     b.setAttribute('aria-expanded',String(!detail.hidden));
   };
-  async function read(refresh=false){
+  async function read(op='status'){
     if(signal.aborted||document.hidden)return;
-    if(pending){again=true;return}
+    const refresh=op==='refresh';
+    if(pending){if(refresh||!queued)queued=op;return}
     clearTimeout(timer);
-    pending=true;run.disabled=true;
-    if(refresh)status.textContent='正在提交扫描…';
+    pending=true;
+    if(refresh){run.disabled=true;status.textContent='正在提交扫描…'}
     try{
-      const data=await api('technical',refresh?{op:'refresh'}:{},signal);
-      if(signal.aborted)return;
+      const data=await api('technical',{op,signature:refresh?undefined:signature,quotes:!!db.files?.stocks},signal);
+      if(signal.aborted||data.unchanged)return;
+      for(const quote of data.quotes??[])lookup[quote.id]??=quote;
       const running=Object.keys(labels).filter(k=>data.sources[k].running);
       const finished=Object.keys(labels).some(k=>result?.sources[k].running&&!data.sources[k].running);
       const missing=Object.values(data.sources).some(s=>!s.ready)||data.sources.start.missing?.length||data.scanPartial;
@@ -146,17 +148,20 @@ function renderTechnical(id){
       status.textContent=running.length?running.map(k=>labels[k]).join('、')+'更新中，暂列同版已核验结果。':refresh&&missing?'部分数据仍待核验，可展开「数据与规则」查看原因。':'';
       run.disabled=!!running.length||!!data.preview;
       run.textContent=running.length?'更新中':data.preview?'预览模式':missing?'补齐扫描':'重新读取';
-      run.onclick=()=>read(!!missing);
+      run.onclick=()=>read(missing?'refresh':'status');
       if(refresh||finished)$('#technical-detail')?.dispatchEvent(new Event('technical-update'));
-      if(running.length&&!document.hidden)timer=setTimeout(()=>read(),3000);
+      signature=data.signature;
     }catch(e){
       if(signal.aborted)return;
+      signature=undefined;
       status.textContent=(result?'保留上次读取的结果。':'')+e.message;
       run.textContent='重试读取';run.disabled=false;
       run.onclick=()=>read();
     }finally{
       pending=false;
-      if(again){again=false;void read()}
+      if(queued){const next=queued;queued=null;void read(next)}
+      else if(!signal.aborted&&!document.hidden&&result&&Object.values(result.sources).some(s=>s.running))
+        timer=setTimeout(()=>read(),3000);
     }
   }
   signal.addEventListener('abort',()=>clearTimeout(timer));

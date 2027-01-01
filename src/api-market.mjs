@@ -51,6 +51,8 @@ export function marketApi({post,get,market,check,deliver,loadBars,install,flow,s
       return send({...data.overview,revision:data.revision,decisionId:data.decisionId,viewId:data.viewId});
     }catch{if(market()!==snapshot)return send(stale,409);return send({problem:'未补齐历史截面，请稍后重试。已下载的交易日会保留。'},503)}
   },{versioned:true});
+  // loadBars owns eviction. Each immutable series can have two different JSON bodies.
+  const responses=new WeakMap();
   const series=simple=>async({snapshot,stocks,id,req,send})=>{
     if((simple||req.headers['x-revision'])&&(req.headers['x-revision']!==snapshot.revision||
        req.headers['x-decision']!==snapshot.decisionId))return send(stale,409);
@@ -58,11 +60,19 @@ export function marketApi({post,get,market,check,deliver,loadBars,install,flow,s
     if(!s)return send({},404);
     const {date}=snapshot;
     const bars=await loadBars(s,snapshot);
-    const result={bars,date,revision:snapshot.revision,decisionId:snapshot.decisionId};
-    if(!simple)result.analysis=analyse(bars);
+    const {revision,decisionId}=snapshot;
+    const saved=responses.get(bars);
+    const hit=saved&&saved.basic.date===date&&saved.basic.revision===revision&&saved.basic.decisionId===decisionId;
+    const entry=hit?saved:{basic:Object.freeze({bars,date,revision,decisionId})};
+    if(!simple&&!entry.full)entry.full=Object.freeze({...entry.basic,analysis:analyse(bars)});
     if(snapshot!==market())return send({},409);
-    return send(result);
+    if(!hit){
+      bars.forEach(Object.freeze);
+      Object.freeze(bars);
+      responses.set(bars,entry);
+    }
+    return send(simple?entry.basic:entry.full);
   };
-  get('bars',series(true),{withId:true});
-  get('stock',series(false),{withId:true});
+  get('bars',series(true),{withId:true,cacheJson:true});
+  get('stock',series(false),{withId:true,cacheJson:true});
 }

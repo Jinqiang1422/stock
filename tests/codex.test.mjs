@@ -71,3 +71,10 @@ test('更换模型或同名模型的服务配置后，旧确认不能继续发�
   await assert.rejects(cli.ask(input),/重新确认/);assert.equal(calls,0);
   assert.equal((await cli.ask({...input,configId:(await cli.config()).configId})).answer,'OK');
 });
+test('仅记录实际返回的用量、耗时和结果，不保留提示词、回答或虚构费用',async()=>{
+  const cli=createCodex({resolve,run:async()=>events('私人回答').replace('{"type":"turn.completed"}',JSON.stringify({type:'turn.completed',usage:{input_tokens:62,cached_input_tokens:40,output_tokens:15}}))});
+  await cli.ask({...input,configId:(await cli.config()).configId},{});
+  const {log}=cli.usage();assert.equal(log.length,1);assert.equal(log[0].input_tokens,62);
+  assert.equal(log[0].cached_input_tokens,40);assert.equal(log[0].output_tokens,15);
+  assert.ok(log[0].ok&&log[0].ms>=0);assert.doesNotMatch(JSON.stringify(log),/私人回答|研究问题|cost/);
+});

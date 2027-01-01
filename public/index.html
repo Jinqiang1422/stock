@@ -45,11 +45,10 @@ for(const key of ['backtest']){
     }
   });
 }
-db.stocks=db.stocks.map(([id,name,close,pct,amount,volume,turn,open,high,low])=>
+const unpack=rows=>rows.map(([id,name,close,pct,amount,volume,turn,open,high,low])=>
   ({id,name,close,pct,amount,volume,turn,open,high,low}));
-(()=>{ 'use strict'; /*JS*/
-route();
-})();
+db.stocks=unpack(db.stocks);
 </script>
+/*JS*/
 </body></html>
 

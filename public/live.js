@@ -59,7 +59,7 @@ async function showSources(){
     ['个股阶段','AIStock4A · 收盘核验后检查',s.stageInstalled===false?'组件未就绪，请检查运行环境':stage+(s.stage&&!s.sharedStage?' · 未与当前收盘版核对':'')+(s.stageFailed?.length?' · 未完成 '+s.stageFailed.join('、'):'')],
     ['行业指数','AIStock4A · 独立日线',(dates||'暂无有效记录')+lag(s.sectorStart)+
       (s.groups&&s.sectorCurrent!=null?' · 与收盘同日 '+s.sectorCurrent+' / '+s.groups+' 个行业':'')],
-    ['策略回测','本机模拟 · 按需重算',stamp(db.backtest?.end)+lag(db.backtest?.end)]
+    ['策略回测','本机模拟 · 按需重算',stamp(db.backtestEnd)+lag(db.backtestEnd)]
   ];
   panel.innerHTML='<p>北京时间 '+esc(stamp(s.now))+' · 盘中报价独立展示，评分与回测只使用已核验的收盘数据。</p>'+
     rows.map(([title,source,value])=>`<div class="source-row"><strong>${esc(title)}</strong><span>${esc(source)}</span><div>${esc(value)}</div></div>`).join('')+
@@ -83,7 +83,7 @@ function paintPrices(state){
   liveLabel=label;
   liveStocks=Object.fromEntries(entries);
   liveBins=current&&current.total>0&&entries.length>=current.total*.98?
-    distribution(entries.map(([,q])=>({pct:q.pct,volume:q.lots*100}))):null;
+    distribution(entries.filter(([,q])=>q.lots>0).map(([,q])=>q.pct)):null;
   shownIndices=indicesReady?db.indices.map(s=>{
     const q=current.market[s.id];
     return {name:s.name,id:s.id,date:current.day,close:q.price,pct:q.pct,line:q.line,sampled:true};

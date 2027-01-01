@@ -5,7 +5,7 @@ const yoy=n=>Number.isFinite(n)?pct(n):'—';
 const money=n=>Number.isFinite(n)?fix(n/1e8):'—';
 const labelStock=id=>lookup[id]?name(id):esc(id);
 async function api(part,input,signal){
-  const linked=['studio','technical','evidence','strong-start','ai-screen','research','pulse'].includes(part);
+  const linked=['dsa','studio','technical','evidence','strong-start','ai-screen','research','pulse'].includes(part);
   if(linked)input={...input,date:db.date,revision:db.revision,decisionId:db.decisionId};
   const r=await fetch('/api/'+part,{signal,method:'POST',headers:{'X-Local':'1','Content-Type':'application/json'},body:JSON.stringify(input)});
   const data=await r.json();
@@ -61,7 +61,7 @@ function lab(page,id,title){
     bindSymbol(study);return;
   }
   studyId=id;
-  $('#labBody').innerHTML=`<div class="lab-row">${stockForm('查询')}<div class="lab-shortcuts">${[...new Set([...saved,...(radarState?.rows||[]).map(r=>r.id),...db.picks])].filter(k=>lookup[k]&&k!==id).slice(0,4).map(k=>`<button class="link" data-action="study" data-id="${k}">${name(k)}</button>`).join('')}</div></div>${liveTag(id)}<div id="studyEvidence">${evidenceSlot(id)}</div><div id="studyResult" aria-live="polite" class="lab-note">正在读取 ${labelStock(id)} 的财报、行情与公告…</div>`;
+  $('#labBody').innerHTML=`<div class="lab-row">${stockForm('查询')}<div class="lab-shortcuts">${[...new Set([...saved,...(radarState?.rows||[]).map(r=>r.id),...db.picks])].filter(k=>lookup[k]&&k!==id).slice(0,4).map(k=>`<button class="link" data-action="study" data-id="${k}">${name(k)}</button>`).join('')}</div></div>${liveTag(id)}${researchLinks(id)}<div id="studyEvidence">${evidenceSlot(id)}</div><div id="studyResult" aria-live="polite" class="lab-note">正在读取 ${labelStock(id)} 的财报、行情与公告…</div>`;
   bindSymbol(study);
   void attachEvidence($('#studyEvidence'));
   api('research',{id}).then(result=>{

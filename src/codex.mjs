@@ -102,6 +102,8 @@ function question(messages,context){
 }
 export function createCodex({resolve=settings,run=execute}={}){
   let busy=false,fingerprint,configId;
+  const log=[];
+  const usage=()=>({busy,log:log.slice()});
   function version(cli){
     const next=digest(cli);
     if(fingerprint!==next){fingerprint=next;configId=randomUUID()}
@@ -115,7 +117,7 @@ export function createCodex({resolve=settings,run=execute}={}){
     if(input.consent!=='codex')throw new CodexError(consent);
     if(busy)throw new CodexError('Codex 正在处理另一个请求，请稍后再试。');
     busy=true;
-    let cwd,image;
+    let cwd,image,metric;
     try{
       const ocr=input.op==='ocr',shot=ocr?screenshot(input.image):null;
       const prompt=ocr?extract:question(input.messages,context);
@@ -123,15 +125,24 @@ export function createCodex({resolve=settings,run=execute}={}){
       if(input.configId!==version(cli))throw new CodexError('Codex 配置已变化，请刷新看板并重新确认。');
       cwd=await mkdtemp(join(tmpdir(),'zhishi-codex-'));
       if(shot){image=join(cwd,shot.file);await writeFile(image,shot.data,{flag:'wx',mode:0o600})}
-      const answer=finalAnswer(await run(cli.file,argumentsFor(cli,image),{cwd,prompt,signal}));
+      metric={kind:ocr?'图片识别':'文本研究',at:new Date().toISOString(),model:cli.modelName||'默认模型',ok:false};
+      const start=performance.now();
+      let stdout;
+      try{stdout=await run(cli.file,argumentsFor(cli,image),{cwd,prompt,signal})}
+      finally{metric.ms=Math.round(performance.now()-start)}
+      const answer=finalAnswer(stdout);
+      const tokens=stdout.trim().split(/\r?\n/).filter(line=>line.trim()).map(line=>JSON.parse(line)).findLast(e=>e.type==='turn.completed')?.usage;
+      for(const key of ['input_tokens','output_tokens','cached_input_tokens'])if(Number.isSafeInteger(tokens?.[key])&&tokens[key]>=0)metric[key]=tokens[key];
       if(ocr&&!answer.split(/\r?\n/).every(row=>/^\d{6},\d*,(?:\d+(?:\.\d+)?)?,(?:\d{4}-\d{2}-\d{2})?$/.test(row)))throw new CodexError('未识别出规范的股票表格，请裁剪后重试或粘贴表格。');
+      metric.ok=true;
       return {answer,modelName:cli.modelName||'默认模型'};
     }catch(e){throw e instanceof CodexError?e:new CodexError(failed)}
     finally{
+      if(metric){log.unshift(metric);if(log.length>200)log.pop()}
       if(image)await unlink(image).catch(()=>{});
       if(cwd)await rmdir(cwd).catch(()=>{});
       busy=false;
     }
   }
-  return {config,ask};
+  return {config,ask,usage};
 }

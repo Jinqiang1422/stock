@@ -34,7 +34,7 @@ function detail(r,date){
     <h3>研究假设 · 不执行交易</h3>
     <p>筹码与 15/60 分钟止跌未核验。候选确认后最早下一交易日复核，不能按当天收盘价追溯成交。</p>
     <p>首段为单股目标仓位的 60%，后续突破再评估其余 40%。跌破 MA5 减半，跌破 MA10 退出。</p>
-    ${lookup[r.id]?`<button class="link" data-action="study" data-id="${esc(r.id)}">个股投研 ${ico('arrow',14)}</button>`:''}</div>`);
+    ${lookup[r.id]?`<button class="link" data-action="study" data-id="${esc(r.id)}">个股投研 ${ico('arrow',14)}</button>${researchLinks(r.id)}`:''}</div>`);
 }
 function strongStartPage(signal){
   $('#technical-detail').innerHTML=`<div id="strongStart" class="stage-board"><section class="surface stage-intro">

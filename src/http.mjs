@@ -7,6 +7,15 @@ export const stale={problem:'收盘数据已更新，请刷新页面。'};
 // retain that snapshot across awaits and check it again before returning reads.
 export function localServer({port,state,pageFor}){
   const routes=new Map();
+  const encoded=new WeakMap();
+  function cachedJson(body){
+    let bytes=encoded.get(body);
+    if(!bytes){
+      bytes=Buffer.from(JSON.stringify(body));
+      encoded.set(body,bytes);
+    }
+    return bytes;
+  }
   function register(name,method,run,options={}){
     if(routes.has(name))throw Error('重复接口 '+name);
     routes.set(name,{method,run,...options});
@@ -15,17 +24,25 @@ export function localServer({port,state,pageFor}){
     res.setHeader('X-Frame-Options','DENY');
     res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');
     res.setHeader('Content-Type','application/json; charset=UTF-8');
-    const send=(body,status=200)=>{res.statusCode=status;res.end(JSON.stringify(body))};
+    let route;
+    const send=(body,status=200)=>{
+      res.statusCode=status;
+      res.end(status===200&&route?.cacheJson?cachedJson(body):JSON.stringify(body));
+    };
     try{
       if(!['localhost:'+port,'127.0.0.1:'+port].includes(req.headers.host))return send({},403);
       // Page bookmarks can carry query parameters; keep API matching strict.
       const pagePath=req.url.split('?',1)[0];
-      if(req.method==='GET'&&['/','/index.html'].includes(pagePath)){
-        const page=await pageFor(state().data);
+      const asset=/^\/assets\/[a-f0-9]{64}\.(js|json)$/.exec(req.url);
+      if(req.method==='GET'&&(asset||['/','/index.html'].includes(pagePath))){
+        const root=await pageFor(state().data);
+        const page=asset?root.assets.get(req.url):root;
+        if(!page)return send(stale,409);
         const compressed=acceptsGzip(req.headers['accept-encoding']);
-        res.setHeader('Content-Type','text/html; charset=UTF-8');
+        if(asset)res.setHeader('Cross-Origin-Resource-Policy','same-origin');
+        if(!asset||asset[1]==='js')res.setHeader('Content-Type',asset?'text/javascript; charset=UTF-8':'text/html; charset=UTF-8');
         res.setHeader('Vary','Accept-Encoding');
-        res.setHeader('Cache-Control','private, no-cache');
+        res.setHeader('Cache-Control',asset?'private, max-age=86400, immutable':'private, no-cache');
         res.setHeader('ETag',page.etag);
         if(req.headers['if-none-match']===page.etag){
           res.writeHead(304);res.end();return;
@@ -34,7 +51,7 @@ export function localServer({port,state,pageFor}){
         res.end(compressed?page.gzip:page.html);return;
       }
       const [,name,id]=/^\/api\/([a-z0-9-]+)(?:\/([^/?#]+))?$/.exec(req.url)||[];
-      const route=routes.get(name);
+      route=routes.get(name);
       if(!route||!!route.withId!==!!id)return send({},404);
       if(req.method!==route.method)return send({},403);
       let input,size=0;

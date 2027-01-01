@@ -136,3 +136,19 @@ test('five offsets partition the original sessions even when a signal is skipped
   assert.deepEqual(withGap.cohorts.slice(1),full.cohorts.slice(1));
   assert.ok(withGap.cohorts.every(g=>g.delta===7&&g.wins===g.n));
 });
+
+test('同日修订重新验证刚到期信号，退回缺价或重新补全不沿用上次结果',()=>{
+  const {fit}=fixture();
+  const days=Array.from({length:110},(_,date)=>({date,close:100+date,examples:[{x:[1],y:1}],
+    rows:fit.rows.map((r,i)=>({...r,x:[i],outcome:i}))}));
+  const history=new Map(),before=validate(days,history);
+  const winner=days.at(-7).rows.at(-1);
+  winner.outcome=null;
+  const missing=validate(days,history);
+  assert.equal(missing.trials.length,before.trials.length-1);
+  assert.deepEqual(missing,validate(days));
+  winner.outcome=42;
+  const corrected=validate(days,history);
+  assert.equal(corrected.trials.at(-1).top,(42+9+7)/3);
+  assert.deepEqual(corrected,validate(days));
+});

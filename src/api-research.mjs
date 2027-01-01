@@ -10,11 +10,11 @@ import {research,financialRevision} from './research.mjs';
 import {createStrongScan} from './strong-scan.mjs';
 import {stale} from './http.mjs';
 
-export async function researchApi({post,preview,market,notify,storage,monitor,flow,getQuotes,loadBars}){
+export async function researchApi({post,preview,market,notify,storage,monitor,flow,getQuotes,loadBars,codex}){
   const sequoia=await createSequoia({preview,market,send:notify}).catch(()=>null);
   const automation=await createBriefs({market,storage:storage('studio'),loadBars,flow,getQuotes,globalQuotes,sequoia,
     push:notify,preview}).catch(()=>null);
-  const studio=createStudio({market,monitor,loadBars,automation,flow,preview});
+  const studio=createStudio({market,monitor,loadBars,automation,flow,preview,codex});
   const aistock=createAistock({market,positions:()=>monitor?.positions(),preview});
   post('studio',async({input,size,send,res})=>{
     if(!['config','review','report','news','chat','ocr','heat','growth','world','risk','history','automation'].includes(input.op))return send({},400);
@@ -41,11 +41,18 @@ export async function researchApi({post,preview,market,notify,storage,monitor,fl
   });
   const strongScan=createStrongScan({market,preview});
   const technical=technicalService({market,strongScan,sequoia,aistock,flow,preview});
-  post('technical',async({snapshot,input,send})=>{
+  post('technical',async({snapshot,stocks,input,send})=>{
     if(![undefined,'status','refresh'].includes(input.op))return send({},400);
     if(preview&&input.op==='refresh')return send({problem:'预览模式只读。'},403);
-    const result=await technical(snapshot,{op:input.op});
-    return result?send(result):send(stale,409);
+    const result=await technical(snapshot,{op:input.op,signature:input.signature});
+    if(!result)return send(stale,409);
+    if(input.quotes===true&&!result.unchanged){
+      result.quotes=result.rows.map(({id})=>{
+        const {name,close,pct}=stocks.get(id);
+        return {id,name,close,pct};
+      });
+    }
+    return send(result);
   },{versioned:true});
   post('evidence',async({snapshot,stocks,input,send})=>{
     if(!Array.isArray(input.ids)||!input.ids.length||input.ids.length>60||

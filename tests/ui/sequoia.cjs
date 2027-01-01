@@ -8,6 +8,9 @@ const assert=require('node:assert/strict');
     p.setDefaultTimeout(5000);
     const base='http://127.0.0.1:'+(process.env.PORT||5188);
     await p.goto(base+'/');
+    await p.fill('#query','600519');
+    await p.locator('#results [data-id="sh600519"]').first().waitFor();
+    await p.keyboard.press('Escape');
     const [day,stocks]=await p.evaluate(()=>[db.date,db.stocks.slice(0,55).map(x=>x.id.slice(2))]);
     const state={installed:true,providers:['tickflow','baostock','akshare','tushare'],
       labels:{turtle:'海龟突破',rps:'RPS 强势股',private_placement:'定向增发'},
